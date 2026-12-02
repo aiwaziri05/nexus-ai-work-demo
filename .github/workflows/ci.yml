@@ -1,4 +1,4 @@
-name: CI — Phase 1 Verification
+name: CI — Monorepo Verification
 
 on:
   push:
@@ -62,10 +62,10 @@ jobs:
           DATABASE_MIGRATION_URL: postgresql://postgres:postgres_ci_password@localhost:5432/nexus_ci
         run: pnpm db:migrate
 
-      - name: Run unit & RLS integration tests
+      - name: Run unit, voice, adapter & RLS integration tests
         run: pnpm test
 
-      - name: Run Phase 1 E2E integration suite
+      - name: Run full E2E integration suites
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/nexus_ci

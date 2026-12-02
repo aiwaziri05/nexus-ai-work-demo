@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   IntegrationError,
@@ -178,8 +178,14 @@ export function buildGeminiTools(tools: BusinessToolDefinition[]): Array<{
 @Injectable()
 export class GeminiLlmProvider implements LlmProvider {
   public readonly providerKey = 'gemini' as const;
+  private readonly logger = new Logger(GeminiLlmProvider.name);
   private readonly apiKey: string;
   private readonly baseUrl: string;
+  private readonly fallbackModels = [
+    'gemini-3-flash-preview',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+  ];
 
   constructor(config: ConfigService) {
     this.apiKey = config.get<string>('GEMINI_API_KEY') ?? '';
@@ -197,8 +203,11 @@ export class GeminiLlmProvider implements LlmProvider {
       });
     }
 
-    const model = request.model.replace(/^models\//, '');
-    const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const primaryModel = request.model.replace(/^models\//, '');
+    const candidateModels = [
+      primaryModel,
+      ...this.fallbackModels.filter((m) => m !== primaryModel),
+    ];
     const geminiTools = buildGeminiTools(request.tools);
 
     const body = {
@@ -216,13 +225,28 @@ export class GeminiLlmProvider implements LlmProvider {
         : {}),
       generationConfig: {
         temperature: Math.min(Math.max(0, request.temperature), 0.5),
-        maxOutputTokens: 1024,
+        maxOutputTokens: 512,
       },
     };
 
-    const timeoutMs = request.timeoutMs ?? 20_000;
+    const perAttemptTimeoutMs = Math.min(request.timeoutMs ?? 15_000, 15_000);
     let res: Response | null = null;
-    for (let attempt = 0; attempt <= 1; attempt += 1) {
+    let lastNetworkError: unknown = null;
+
+    for (let idx = 0; idx < candidateModels.length; idx += 1) {
+      const model = candidateModels[idx]!;
+      const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const isLastCandidate = idx === candidateModels.length - 1;
+      const modelBody = model.startsWith('gemini-3')
+        ? {
+            ...body,
+            generationConfig: {
+              ...body.generationConfig,
+              thinkingConfig: { thinkingLevel: 'minimal' },
+            },
+          }
+        : body;
+
       try {
         res = await fetch(url, {
           method: 'POST',
@@ -231,28 +255,33 @@ export class GeminiLlmProvider implements LlmProvider {
             'x-goog-api-key': this.apiKey,
             'X-Correlation-Id': request.correlationId,
           },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(timeoutMs),
+          body: JSON.stringify(modelBody),
+          signal: AbortSignal.timeout(perAttemptTimeoutMs),
         });
       } catch (err) {
-        const isTimeout =
-          err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 400));
+        lastNetworkError = err;
+        if (!isLastCandidate) {
+          this.logger.warn(
+            `Gemini model "${model}" failed/timed out — failing over to "${candidateModels[idx + 1]}"`,
+          );
           continue;
         }
+        const isTimeout =
+          err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
         throw new IntegrationError({
           code: isTimeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_UNAVAILABLE',
           message: isTimeout
-            ? `Google Gemini request timed out after ${timeoutMs}ms`
+            ? `Google Gemini request timed out after ${perAttemptTimeoutMs}ms`
             : 'Unable to reach Google Gemini API',
           retryable: true,
           cause: err,
         });
       }
 
-      if ((res.status === 503 || res.status === 429) && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 500));
+      if ((res.status === 503 || res.status === 429 || res.status === 404) && !isLastCandidate) {
+        this.logger.warn(
+          `Gemini model "${model}" returned HTTP ${res.status} — failing over to "${candidateModels[idx + 1]}"`,
+        );
         continue;
       }
       break;
@@ -263,6 +292,7 @@ export class GeminiLlmProvider implements LlmProvider {
         code: 'UPSTREAM_UNAVAILABLE',
         message: 'Unable to reach Google Gemini API',
         retryable: true,
+        cause: lastNetworkError,
       });
     }
 

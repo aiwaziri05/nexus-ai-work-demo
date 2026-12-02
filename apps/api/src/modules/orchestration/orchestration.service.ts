@@ -239,6 +239,9 @@ export class OrchestrationService {
         integrationId: session.integrationId,
         llmProvider: agent.llmProvider,
         llmModel: agent.llmModel,
+        murfVoiceId: agent.murfVoiceId,
+        murfSttModel: agent.murfSttModel,
+        escalationPhone: agent.escalationPhone,
         greetingText: agent.greetingText,
         consentDisclosure: agent.consentDisclosure,
         effectiveTools: effectiveTools.map((t) => ({
@@ -357,6 +360,7 @@ export class OrchestrationService {
       agent.systemPrompt,
       tenant?.name ?? 'the business',
       tenant?.timezone ?? 'Africa/Lagos',
+      session.channel,
     );
 
     // Phase A: Check if caller is re-confirming a previously completed confirmation token (double-confirm idempotency!)
@@ -1148,14 +1152,25 @@ export class OrchestrationService {
     });
   }
 
-  private buildSystemPrompt(basePrompt: string, tenantName: string, timezone: string): string {
+  private buildSystemPrompt(
+    basePrompt: string,
+    tenantName: string,
+    timezone: string,
+    channel: string,
+  ): string {
     const todayIso = new Date().toISOString().slice(0, 10);
+    const voiceGuidance =
+      channel === 'WEBRTC' || channel === 'SIP_PHONE'
+        ? 'VOICE CHANNEL RULES: Keep spoken replies under 3 concise sentences, plain natural speech (no markdown bullets or asterisks), summarize at most 3 best room options unless the guest asks for more, and always read back dates, names, and confirmation codes clearly.'
+        : '';
+
     return [
       basePrompt,
       '',
       `Business Name: ${tenantName}`,
       `Property Timezone: ${timezone}`,
       `Current Reference Date (UTC): ${todayIso}`,
+      ...(voiceGuidance ? ['', voiceGuidance] : []),
       '',
       PLATFORM_SAFETY_PREAMBLE,
     ].join('\n');

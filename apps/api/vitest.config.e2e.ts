@@ -7,5 +7,8 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     exclude: ['**/*.sandbox.spec.ts'],
+    hookTimeout: 60_000,
+    testTimeout: 30_000,
+    fileParallelism: false,
   },
 });
