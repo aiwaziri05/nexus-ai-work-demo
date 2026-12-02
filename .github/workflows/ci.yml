@@ -1,0 +1,73 @@
+name: CI — Phase 1 Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_DB: nexus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d nexus_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint (Oxlint type-aware)
+        run: pnpm lint
+
+      - name: Apply Prisma migrations (PostgreSQL 16 + FORCE RLS)
+        env:
+          DATABASE_MIGRATION_URL: postgresql://postgres:postgres_ci_password@localhost:5432/nexus_ci
+        run: pnpm db:migrate
+
+      - name: Run unit & RLS integration tests
+        run: pnpm test
+
+      - name: Run Phase 1 E2E integration suite
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/nexus_ci
+          REDIS_URL: redis://localhost:6379
+        run: pnpm test:e2e

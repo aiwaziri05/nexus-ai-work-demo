@@ -1,0 +1,35 @@
+{
+  "name": "nexus-ai-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "format": "prettier --write \"apps/*/src/**/*.ts\" \"apps/*/test/**/*.ts\" \"packages/**/src/**/*.ts\"",
+    "db:generate": "pnpm --filter @nexus/database run generate",
+    "db:migrate": "pnpm --filter @nexus/database run migrate:deploy",
+    "dev:api": "pnpm --filter @nexus/api run start:dev",
+    "dev:mock-pms": "pnpm --filter @nexus/mock-pms run start"
+  },
+  "devDependencies": {
+    "oxlint": "^1.58.0",
+    "oxlint-tsgolint": "^7.0.2001",
+    "prettier": "^3.4.2",
+    "turbo": "^2.5.4",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}

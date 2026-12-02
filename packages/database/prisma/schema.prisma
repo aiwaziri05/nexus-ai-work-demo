@@ -1,0 +1,208 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TenantStatus {
+  ONBOARDING
+  ACTIVE
+  SUSPENDED
+  OFFBOARDED
+}
+
+enum TenantIndustry {
+  HOTEL
+  CLINIC
+  LOGISTICS
+  REAL_ESTATE
+}
+
+enum IntegrationStatus {
+  ACTIVE
+  PAUSED
+  DISABLED
+}
+
+enum CredentialAuthType {
+  API_KEY
+  BEARER_TOKEN
+  CLIENT_ACCESS_TOKENS
+  OAUTH2
+}
+
+enum CredentialStatus {
+  ACTIVE
+  ROTATING
+  REVOKED
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED_RETRYABLE
+}
+
+enum WebhookStatus {
+  RECEIVED
+  QUEUED
+  PROCESSING
+  PROCESSED
+  FAILED_DLQ
+}
+
+model Tenant {
+  id              String         @id @default(uuid()) @db.Uuid
+  slug            String         @unique
+  name            String
+  industry        TenantIndustry @default(HOTEL)
+  timezone        String         @default("Africa/Lagos")
+  status          TenantStatus   @default(ACTIVE)
+  retentionPolicy Json           @default("{}") @map("retention_policy")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  integrations  Integration[]
+  credentials   CredentialRecord[]
+  idempotencies IdempotencyKey[]
+  auditLogs     IntegrationAuditLog[]
+  webhooks      WebhookEvent[]
+  healthChecks  IntegrationHealthCheck[]
+
+  @@map("tenants")
+}
+
+model Integration {
+  id                  String            @id @default(uuid()) @db.Uuid
+  tenantId            String            @map("tenant_id") @db.Uuid
+  domain              String
+  vendorKey           String            @map("vendor_key")
+  isSimulated         Boolean           @default(false) @map("is_simulated")
+  status              IntegrationStatus @default(ACTIVE)
+  readOnlyMode        Boolean           @default(true) @map("read_only_mode")
+  enabledCapabilities Json              @default("[]") @map("enabled_capabilities")
+  vendorConfig        Json              @default("{}") @map("vendor_config")
+  webhookSecretHash   String?           @map("webhook_secret_hash")
+  webhookTokenHash    String?           @unique @map("webhook_token_hash")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  credentials  CredentialRecord[]
+  auditLogs    IntegrationAuditLog[]
+  webhooks     WebhookEvent[]
+  healthChecks IntegrationHealthCheck[]
+
+  @@unique([tenantId, domain, vendorKey])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("integrations")
+}
+
+model CredentialRecord {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  integrationId    String             @map("integration_id") @db.Uuid
+  authType         CredentialAuthType @map("auth_type")
+  encryptedPayload Bytes              @map("encrypted_payload")
+  encryptedDek     Bytes              @map("encrypted_dek")
+  kmsKeyId         String             @map("kms_key_id")
+  iv               Bytes
+  authTag          Bytes              @map("auth_tag")
+  keyVersion       Int                @map("key_version")
+  maskedHint       String             @map("masked_hint")
+  expiresAt        DateTime?          @map("expires_at") @db.Timestamptz(6)
+  rotatedAt        DateTime           @default(now()) @map("rotated_at") @db.Timestamptz(6)
+  status           CredentialStatus   @default(ACTIVE)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, keyVersion])
+  @@index([tenantId, integrationId, status])
+  @@map("credential_records")
+}
+
+model IdempotencyKey {
+  id               String            @id @default(uuid()) @db.Uuid
+  tenantId         String            @map("tenant_id") @db.Uuid
+  operation        String
+  idempotencyKey   String            @map("idempotency_key")
+  requestHash      String            @map("request_hash")
+  status           IdempotencyStatus @default(IN_PROGRESS)
+  responseSnapshot Json?             @map("response_snapshot")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime          @map("expires_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, operation, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model IntegrationAuditLog {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  integrationId       String?  @map("integration_id") @db.Uuid
+  correlationId       String   @map("correlation_id")
+  operation           String
+  vendorKey           String   @map("vendor_key")
+  isSimulated         Boolean  @default(false) @map("is_simulated")
+  outcome             String
+  normalizedErrorCode String?  @map("normalized_error_code")
+  upstreamHttpStatus  Int?     @map("upstream_http_status")
+  latencyMs           Int      @map("latency_ms")
+  retryCount          Int      @default(0) @map("retry_count")
+  sanitizedMetadata   Json     @default("{}") @map("sanitized_metadata")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  integration Integration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([correlationId])
+  @@map("integration_audit_logs")
+}
+
+model WebhookEvent {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  integrationId    String        @map("integration_id") @db.Uuid
+  vendorEventId    String        @map("vendor_event_id")
+  eventType        String        @map("event_type")
+  status           WebhookStatus @default(RECEIVED)
+  payloadSha256    String        @map("payload_sha256")
+  sanitizedPayload Json          @default("{}") @map("sanitized_payload")
+  attempts         Int           @default(0)
+  lastError        String?       @map("last_error")
+  receivedAt       DateTime      @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt      DateTime?     @map("processed_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, vendorEventId])
+  @@index([tenantId, receivedAt(sort: Desc)])
+  @@map("webhook_events")
+}
+
+model IntegrationHealthCheck {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  integrationId String   @map("integration_id") @db.Uuid
+  healthy       Boolean
+  latencyMs     Int      @map("latency_ms")
+  errorCode     String?  @map("error_code")
+  details       String?
+  checkedAt     DateTime @default(now()) @map("checked_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, integrationId, checkedAt(sort: Desc)])
+  @@map("integration_health_checks")
+}
