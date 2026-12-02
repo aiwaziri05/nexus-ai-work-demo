@@ -123,18 +123,21 @@ export class WebhooksService {
       throw err;
     }
 
+    const correlationId = getCorrelationId();
     const { backend } = await this.queue.enqueue({
       webhookEventId,
       tenantId: integration.tenantId,
       integrationId: integration.id,
       vendorKey: integration.vendorKey,
       eventType,
+      correlationId,
+      payload: params.parsedBody,
     });
 
     await this.audit.record({
       tenantId: integration.tenantId,
       integrationId: integration.id,
-      correlationId: getCorrelationId(),
+      correlationId,
       operation: `webhook.${eventType}`,
       vendorKey: integration.vendorKey,
       isSimulated: integration.isSimulated,

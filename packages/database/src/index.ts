@@ -10,6 +10,9 @@ export {
   CredentialStatus,
   IdempotencyStatus,
   WebhookStatus,
+  SessionChannel,
+  SessionStatus,
+  ToolInvocationStatus,
 } from './generated/prisma/client.js';
 export type {
   Tenant,
@@ -19,4 +22,7 @@ export type {
   IntegrationAuditLog,
   WebhookEvent,
   IntegrationHealthCheck,
+  AgentConfig,
+  ConversationSession,
+  ToolInvocation,
 } from './generated/prisma/client.js';

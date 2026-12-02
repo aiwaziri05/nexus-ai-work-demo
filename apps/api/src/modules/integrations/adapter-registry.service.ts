@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { MewsHotelAdapter } from '@nexus/adapter-mews';
 import { MockHotelAdapter } from '@nexus/adapter-mock-hotel';
 import {
   IntegrationError,
@@ -18,9 +19,10 @@ export class AdapterRegistryService {
     this.isProduction = config.get<string>('NODE_ENV') === 'production';
     this.allowSimulated = Boolean(config.get<boolean>('ALLOW_SIMULATED_ADAPTERS'));
 
-    // Phase 1 registers the explicitly simulated MockHotelAdapter.
-    // Phase 2 adds MewsHotelAdapter (isSimulated: false) through the exact same registry.
+    // Phase 1 simulated harness adapter (`isSimulated: true`)
     this.register(new MockHotelAdapter());
+    // Phase 2 first real production-track vendor adapter (`isSimulated: false`)
+    this.register(new MewsHotelAdapter());
   }
 
   public register(adapter: IntegrationAdapter): void {

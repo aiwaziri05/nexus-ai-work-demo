@@ -13,6 +13,7 @@ import { DatabaseModule } from './modules/database/database.module.js';
 import { GatewayModule } from './modules/gateway/gateway.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { IntegrationsModule } from './modules/integrations/integrations.module.js';
+import { OrchestrationModule } from './modules/orchestration/orchestration.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
 
@@ -29,6 +30,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     ConfigModule.forRoot({
       isGlobal: true,
+      envFilePath: ['../../.env', '.env'],
       validate: (raw) => envSchema.parse(raw),
     }),
     ThrottlerModule.forRoot({
@@ -48,6 +50,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     IntegrationsModule,
     GatewayModule,
     WebhooksModule,
+    OrchestrationModule,
   ],
   providers: [
     {

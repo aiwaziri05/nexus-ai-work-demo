@@ -10,6 +10,8 @@
     "lint": "turbo run lint",
     "test": "turbo run test",
     "test:e2e": "turbo run test:e2e",
+    "test:sandbox:mews": "pnpm --filter @nexus/adapter-mews run test:sandbox",
+    "test:sandbox:gemini": "pnpm --filter @nexus/api run test:sandbox:gemini",
     "format": "prettier --write \"apps/*/src/**/*.ts\" \"apps/*/test/**/*.ts\" \"packages/**/src/**/*.ts\"",
     "db:generate": "pnpm --filter @nexus/database run generate",
     "db:migrate": "pnpm --filter @nexus/database run migrate:deploy",

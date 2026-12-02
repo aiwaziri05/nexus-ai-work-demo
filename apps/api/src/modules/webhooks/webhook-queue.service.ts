@@ -1,9 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { MewsHotelAdapter } from '@nexus/adapter-mews';
 import { WebhookStatus } from '@nexus/database';
 import { Queue, Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
+import { AuditService } from '../audit/audit.service.js';
+import { CredentialVaultService } from '../credentials/credential-vault.service.js';
 import { DatabaseService } from '../database/database.service.js';
+import { AdapterRegistryService } from '../integrations/adapter-registry.service.js';
 
 export interface WebhookJobData {
   webhookEventId: string;
@@ -11,6 +15,8 @@ export interface WebhookJobData {
   integrationId: string;
   vendorKey: string;
   eventType: string;
+  correlationId: string;
+  payload: Record<string, unknown>;
 }
 
 @Injectable()
@@ -24,6 +30,9 @@ export class WebhookQueueService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly config: ConfigService,
     private readonly db: DatabaseService,
+    private readonly adapters: AdapterRegistryService,
+    private readonly vault: CredentialVaultService,
+    private readonly audit: AuditService,
   ) {}
 
   public async onModuleInit(): Promise<void> {
@@ -91,7 +100,6 @@ export class WebhookQueueService implements OnModuleInit, OnModuleDestroy {
       return { backend: 'bullmq' };
     }
 
-    // Async non-blocking in-process dispatch when running offline/test without Redis
     queueMicrotask(() => {
       void this.processWebhookJob(jobData).catch((err: unknown) => {
         this.logger.error(
@@ -119,8 +127,12 @@ export class WebhookQueueService implements OnModuleInit, OnModuleDestroy {
     );
 
     try {
-      // Phase 1 baseline: record validated event transition.
-      // Phase 2 adds vendor-specific authoritative re-fetch handlers (e.g. Mews reservations/getAll).
+      // Mews General Webhooks carry lightweight IDs only (and do not use HMAC headers on Connector API).
+      // Security & accuracy rule: always re-fetch authoritative state from the vendor API over TLS.
+      if (jobData.vendorKey === 'mews') {
+        await this.reconcileMewsWebhook(jobData);
+      }
+
       this.inMemoryProcessed.push(jobData);
 
       await this.db.runInTenantTx(jobData.tenantId, (tx) =>
@@ -145,6 +157,68 @@ export class WebhookQueueService implements OnModuleInit, OnModuleDestroy {
         }),
       );
       throw err;
+    }
+  }
+
+  private async reconcileMewsWebhook(jobData: WebhookJobData): Promise<void> {
+    const reservationIds = MewsHotelAdapter.extractWebhookReservationIds(jobData.payload);
+    if (reservationIds.length === 0) {
+      return;
+    }
+
+    const integration = await this.db.runInTenantTx(jobData.tenantId, (tx) =>
+      tx.integration.findFirst({
+        where: { id: jobData.integrationId, tenantId: jobData.tenantId },
+      }),
+    );
+    if (!integration) {
+      return;
+    }
+
+    const adapter = this.adapters.resolve(integration.domain, integration.vendorKey);
+    if (!(adapter instanceof MewsHotelAdapter)) {
+      return;
+    }
+
+    const credential = await this.vault.decryptActiveCredential(
+      jobData.tenantId,
+      jobData.integrationId,
+    );
+    const vendorConfig =
+      integration.vendorConfig && typeof integration.vendorConfig === 'object'
+        ? (integration.vendorConfig as Record<string, unknown>)
+        : {};
+
+    for (const reservationId of reservationIds) {
+      const started = Date.now();
+      const authoritative = await adapter.getReservationById(
+        reservationId,
+        credential as never,
+        vendorConfig as never,
+        {
+          tenantId: jobData.tenantId,
+          integrationId: jobData.integrationId,
+          correlationId: jobData.correlationId,
+          timeoutMs: 8_000,
+        },
+      );
+
+      await this.audit.record({
+        tenantId: jobData.tenantId,
+        integrationId: jobData.integrationId,
+        correlationId: jobData.correlationId,
+        operation: 'webhook.authoritative_fetch',
+        vendorKey: adapter.vendorKey,
+        isSimulated: adapter.isSimulated,
+        outcome: 'SUCCESS',
+        latencyMs: Date.now() - started,
+        metadata: {
+          reservationId,
+          found: Boolean(authoritative),
+          authoritativeStatus: authoritative?.status ?? null,
+          confirmationNumber: authoritative?.confirmationNumber ?? null,
+        },
+      });
     }
   }
 }

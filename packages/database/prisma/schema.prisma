@@ -54,6 +54,27 @@ enum WebhookStatus {
   FAILED_DLQ
 }
 
+enum SessionChannel {
+  TEXT_SIM
+  WEBRTC
+  SIP_PHONE
+}
+
+enum SessionStatus {
+  ACTIVE
+  ESCALATED
+  COMPLETED
+  FAILED
+}
+
+enum ToolInvocationStatus {
+  SUCCESS
+  BLOCKED
+  PENDING_CONFIRMATION
+  ERROR
+  ESCALATED
+}
+
 model Tenant {
   id              String         @id @default(uuid()) @db.Uuid
   slug            String         @unique
@@ -65,12 +86,15 @@ model Tenant {
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  integrations  Integration[]
-  credentials   CredentialRecord[]
-  idempotencies IdempotencyKey[]
-  auditLogs     IntegrationAuditLog[]
-  webhooks      WebhookEvent[]
-  healthChecks  IntegrationHealthCheck[]
+  integrations         Integration[]
+  credentials          CredentialRecord[]
+  idempotencies        IdempotencyKey[]
+  auditLogs            IntegrationAuditLog[]
+  webhooks             WebhookEvent[]
+  healthChecks         IntegrationHealthCheck[]
+  agentConfigs         AgentConfig[]
+  conversationSessions ConversationSession[]
+  toolInvocations      ToolInvocation[]
 
   @@map("tenants")
 }
@@ -205,4 +229,81 @@ model IntegrationHealthCheck {
 
   @@index([tenantId, integrationId, checkedAt(sort: Desc)])
   @@map("integration_health_checks")
+}
+
+model AgentConfig {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  name                   String
+  version                Int      @default(1)
+  llmProvider            String   @default("gemini") @map("llm_provider")
+  llmModel               String   @default("gemini-2.5-flash") @map("llm_model")
+  temperature            Float    @default(0.1)
+  murfVoiceId            String   @default("en-GB-ruby") @map("murf_voice_id")
+  murfSttModel           String   @default("finch_global_1.0") @map("murf_stt_model")
+  systemPrompt           String   @map("system_prompt")
+  greetingText           String   @map("greeting_text")
+  consentDisclosure      String   @map("consent_disclosure")
+  escalationPhone        String?  @map("escalation_phone")
+  allowedTools           Json     @default("[]") @map("allowed_tools")
+  maxToolCallsPerTurn    Int      @default(3) @map("max_tool_calls_per_turn")
+  maxToolCallsPerSession Int      @default(10) @map("max_tool_calls_per_session")
+  isActive               Boolean  @default(true) @map("is_active")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions ConversationSession[]
+
+  @@index([tenantId, isActive, createdAt(sort: Desc)])
+  @@map("agent_configs")
+}
+
+model ConversationSession {
+  id                  String         @id @default(uuid()) @db.Uuid
+  tenantId            String         @map("tenant_id") @db.Uuid
+  agentConfigId       String         @map("agent_config_id") @db.Uuid
+  integrationId       String?        @map("integration_id") @db.Uuid
+  channel             SessionChannel @default(TEXT_SIM)
+  status              SessionStatus  @default(ACTIVE)
+  escalationReason    String?        @map("escalation_reason")
+  messages            Json           @default("[]")
+  pendingConfirmation Json?          @map("pending_confirmation")
+  completedTokens     Json           @default("[]") @map("completed_tokens")
+  turnCount           Int            @default(0) @map("turn_count")
+  totalToolCalls      Int            @default(0) @map("total_tool_calls")
+  totalInputTokens    Int            @default(0) @map("total_input_tokens")
+  totalOutputTokens   Int            @default(0) @map("total_output_tokens")
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agentConfig     AgentConfig      @relation(fields: [agentConfigId], references: [id], onDelete: Restrict)
+  toolInvocations ToolInvocation[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("conversation_sessions")
+}
+
+model ToolInvocation {
+  id                   String               @id @default(uuid()) @db.Uuid
+  tenantId             String               @map("tenant_id") @db.Uuid
+  sessionId            String               @map("session_id") @db.Uuid
+  auditLogId           String?              @map("audit_log_id") @db.Uuid
+  toolName             String               @map("tool_name")
+  operation            String
+  idempotencyKey       String?              @map("idempotency_key")
+  confirmationRequired Boolean              @default(false) @map("confirmation_required")
+  confirmationVerified Boolean              @default(false) @map("confirmation_verified")
+  status               ToolInvocationStatus
+  errorCode            String?              @map("error_code")
+  latencyMs            Int                  @map("latency_ms")
+  sanitizedArgs        Json                 @default("{}") @map("sanitized_args")
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  session ConversationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, sessionId, createdAt(sort: Desc)])
+  @@map("tool_invocations")
 }

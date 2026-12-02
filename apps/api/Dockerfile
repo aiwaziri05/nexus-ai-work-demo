@@ -11,6 +11,7 @@ COPY packages/contracts/package.json packages/contracts/
 COPY packages/database/package.json packages/database/
 COPY packages/integration-sdk/package.json packages/integration-sdk/
 COPY packages/adapters/mock-hotel/package.json packages/adapters/mock-hotel/
+COPY packages/adapters/mews/package.json packages/adapters/mews/
 COPY apps/api/package.json apps/api/
 RUN pnpm install --frozen-lockfile
 

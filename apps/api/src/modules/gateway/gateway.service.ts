@@ -278,12 +278,13 @@ export class GatewayService implements OnModuleDestroy {
     }
 
     try {
-      // Stage 6: Outbound rate-limit & circuit breaker
+      // Stage 6: Outbound rate-limit (vendor-specific sliding window) & circuit breaker
+      const rateLimitConfig = this.getVendorRateLimit(adapter.vendorKey);
       await assertRateLimit(
         this.rateLimiter,
         `${adapter.vendorKey}:${integration.id}`,
-        100,
-        30_000,
+        rateLimitConfig.limit,
+        rateLimitConfig.windowMs,
       );
       this.circuitBreaker.assertAllowed(integration.id);
 
@@ -300,7 +301,7 @@ export class GatewayService implements OnModuleDestroy {
         integrationId: integration.id,
         correlationId,
         idempotencyKey: params.idempotencyKey?.trim(),
-        timeoutMs: capStatus.mode === 'write' ? 10_000 : 5_000,
+        timeoutMs: capStatus.mode === 'write' || adapter.vendorKey === 'mews' ? 12_000 : 5_000,
         simulatedFault: adapter.isSimulated ? params.simulatedFault : undefined,
       };
 
@@ -406,6 +407,18 @@ export class GatewayService implements OnModuleDestroy {
       });
 
       throw normalized;
+    }
+  }
+
+  private getVendorRateLimit(vendorKey: string): { limit: number; windowMs: number } {
+    switch (vendorKey) {
+      case 'mews':
+        // Safety headroom below Mews Connector API's 200 requests / 30s sliding window
+        return { limit: 180, windowMs: 30_000 };
+      case 'cloudbeds':
+        return { limit: 8, windowMs: 1_000 };
+      default:
+        return { limit: 100, windowMs: 30_000 };
     }
   }
 

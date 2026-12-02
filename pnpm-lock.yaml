@@ -50,6 +50,9 @@ importers:
       '@nestjs/throttler':
         specifier: ^6.8.0
         version: 6.8.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.3)(reflect-metadata@0.2.2)
+      '@nexus/adapter-mews':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mews
       '@nexus/adapter-mock-hotel':
         specifier: workspace:*
         version: link:../../packages/adapters/mock-hotel
@@ -130,6 +133,31 @@ importers:
       '@nexus/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.4
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.12(@types/node@24.19.4)(@vitest/coverage-v8@4.1.12)(vite@8.4.1(@types/node@24.19.4)(jiti@2.7.0))
+
+  packages/adapters/mews:
+    dependencies:
+      '@nexus/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@nexus/integration-sdk':
+        specifier: workspace:*
+        version: link:../../integration-sdk
+      zod:
+        specifier: ^4.3.6
+        version: 4.6.7
+    devDependencies:
+      '@nexus/tsconfig':
+        specifier: workspace:*
+        version: link:../../tsconfig
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4

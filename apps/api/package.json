@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "test:sandbox:gemini": "vitest run --config ./vitest.config.sandbox.ts test/phase3-gemini-live.sandbox.spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -23,6 +24,7 @@
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/terminus": "^12.2.0",
     "@nestjs/throttler": "^6.8.0",
+    "@nexus/adapter-mews": "workspace:*",
     "@nexus/adapter-mock-hotel": "workspace:*",
     "@nexus/contracts": "workspace:*",
     "@nexus/database": "workspace:*",
