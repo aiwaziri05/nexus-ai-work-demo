@@ -39,6 +39,7 @@ class NexusApiLlmStream extends llm.LLMStream {
     }
 
     const startedAt = Date.now();
+    this.opts.tracker?.recordTranscript('user', latestUserText);
     const fillerDelayMs = this.opts.fillerDelayMs ?? 450;
     const fillerPhrase =
       this.opts.fillerPhrase ?? 'One moment while I check our reservation system for you. ';
@@ -47,6 +48,7 @@ class NexusApiLlmStream extends llm.LLMStream {
     const fillerTimer = setTimeout(() => {
       if (!this.abortController.signal.aborted && !fillerEmitted) {
         fillerEmitted = true;
+        this.opts.tracker?.recordTtsChars(fillerPhrase);
         this.queue.put({
           id: `${requestId}-filler`,
           delta: { role: 'assistant', content: fillerPhrase },
@@ -64,6 +66,8 @@ class NexusApiLlmStream extends llm.LLMStream {
 
       clearTimeout(fillerTimer);
       this.opts.tracker?.recordOrchestratorTurn(Date.now() - startedAt);
+      this.opts.tracker?.recordTtsChars(turn.reply);
+      this.opts.tracker?.recordTranscript('assistant', turn.reply);
 
       if (this.abortController.signal.aborted) {
         return;

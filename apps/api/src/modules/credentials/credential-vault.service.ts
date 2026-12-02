@@ -17,6 +17,14 @@ export interface CredentialMetadata {
   rotatedAt: string;
 }
 
+export interface EncryptedBlobEnvelope {
+  encryptedPayload: Uint8Array<ArrayBuffer>;
+  encryptedDek: Uint8Array<ArrayBuffer>;
+  iv: Uint8Array<ArrayBuffer>;
+  authTag: Uint8Array<ArrayBuffer>;
+  kmsKeyId: string;
+}
+
 function buildMaskedHint(payload: Record<string, unknown>): string {
   const firstSecret = Object.values(payload).find(
     (v): v is string => typeof v === 'string' && v.length > 0,
@@ -202,6 +210,71 @@ export class CredentialVaultService {
       throw new IntegrationError({
         code: 'AUTH_INVALID_CREDENTIALS',
         message: 'Credential integrity verification failed',
+        retryable: false,
+      });
+    } finally {
+      dek.fill(0);
+    }
+  }
+
+  /**
+   * Envelope-encrypts arbitrary tenant-scoped sensitive JSON (e.g., redacted call transcripts)
+   * using a fresh 256-bit DEK and AES-256-GCM bound to `${tenantId}:${scopeId}` AAD.
+   */
+  public async encryptTenantBlob(
+    tenantId: string,
+    scopeId: string,
+    payload: unknown,
+  ): Promise<EncryptedBlobEnvelope> {
+    const dek = randomBytes(32);
+    const iv = randomBytes(12);
+    const aad = Buffer.from(`${tenantId}:${scopeId}:blob`, 'utf8');
+    const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+
+    try {
+      const cipher = createCipheriv('aes-256-gcm', dek, iv);
+      cipher.setAAD(aad);
+      const encryptedPayload = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      const authTag = cipher.getAuthTag();
+      const encryptedDek = await this.kms.wrapKey(dek);
+
+      return {
+        encryptedPayload: Uint8Array.from(encryptedPayload),
+        encryptedDek: Uint8Array.from(encryptedDek),
+        iv: Uint8Array.from(iv),
+        authTag: Uint8Array.from(authTag),
+        kmsKeyId: this.kms.kmsKeyId,
+      };
+    } finally {
+      dek.fill(0);
+      plaintext.fill(0);
+    }
+  }
+
+  public async decryptTenantBlob<T = unknown>(
+    tenantId: string,
+    scopeId: string,
+    envelope: {
+      encryptedPayload: Uint8Array;
+      encryptedDek: Uint8Array;
+      iv: Uint8Array;
+      authTag: Uint8Array;
+    },
+  ): Promise<T> {
+    const dek = await this.kms.unwrapKey(Buffer.from(envelope.encryptedDek));
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', dek, Buffer.from(envelope.iv));
+      decipher.setAAD(Buffer.from(`${tenantId}:${scopeId}:blob`, 'utf8'));
+      decipher.setAuthTag(Buffer.from(envelope.authTag));
+      const plaintext = Buffer.concat([
+        decipher.update(Buffer.from(envelope.encryptedPayload)),
+        decipher.final(),
+      ]);
+      return JSON.parse(plaintext.toString('utf8')) as T;
+    } catch {
+      throw new IntegrationError({
+        code: 'AUTH_INVALID_CREDENTIALS',
+        message: 'Encrypted blob integrity verification failed',
         retryable: false,
       });
     } finally {

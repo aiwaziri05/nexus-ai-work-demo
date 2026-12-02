@@ -267,5 +267,8 @@ describe('@nexus/voice-worker (LiveKit Node.js + Murf Finch/Falcon + Core API Br
     expect(summary.totalTurns).toBe(2);
     expect(summary.sttFinalP50Ms).not.toBeNull();
     expect(summary.ttsTtfbP50Ms).not.toBeNull();
+    expect(summary.murfTtsChars).toBeGreaterThan(20);
+    expect(summary.murfSttSeconds).toBeGreaterThanOrEqual(1);
+    expect(tracker.getTranscript().length).toBeGreaterThanOrEqual(4);
   });
 });

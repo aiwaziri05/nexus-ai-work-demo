@@ -1,7 +1,13 @@
 import { SetMetadata, createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
-export type PrincipalRole = 'SUPER_ADMIN' | 'FDE_ENGINEER' | 'TENANT_SERVICE' | 'TENANT_OPERATOR';
+export type PrincipalRole =
+  | 'SUPER_ADMIN'
+  | 'FDE_ENGINEER'
+  | 'OPS_SUPPORT'
+  | 'FINANCE_VIEWER'
+  | 'TENANT_SERVICE'
+  | 'TENANT_OPERATOR';
 
 export interface AuthPrincipal {
   subject: string;

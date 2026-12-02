@@ -75,6 +75,46 @@ enum ToolInvocationStatus {
   ESCALATED
 }
 
+enum SipRouteStatus {
+  ACTIVE
+  PAUSED
+}
+
+enum SipTransferMode {
+  SIP_REFER
+  WARM_BRIDGE
+}
+
+enum CallStatus {
+  RINGING
+  ACTIVE
+  TRANSFERRING
+  COMPLETED
+  FAILED
+  ABANDONED
+}
+
+enum CallTransferStatus {
+  NONE
+  INITIATED
+  COMPLETED
+  FAILED_CALLBACK
+}
+
+enum CallbackTicketStatus {
+  OPEN
+  RESOLVED
+}
+
+enum UsageMetricType {
+  TELEPHONY_SECONDS
+  MURF_STT_SECONDS
+  MURF_TTS_CHARS
+  LLM_INPUT_TOKENS
+  LLM_OUTPUT_TOKENS
+  PMS_API_CALLS
+}
+
 model Tenant {
   id              String         @id @default(uuid()) @db.Uuid
   slug            String         @unique
@@ -95,6 +135,10 @@ model Tenant {
   agentConfigs         AgentConfig[]
   conversationSessions ConversationSession[]
   toolInvocations      ToolInvocation[]
+  sipRoutes            SipNumberRoute[]
+  callSessions         CallSession[]
+  callbackTickets      CallbackTicket[]
+  usageRecords         UsageRecord[]
 
   @@map("tenants")
 }
@@ -252,8 +296,10 @@ model AgentConfig {
   createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sessions ConversationSession[]
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions     ConversationSession[]
+  sipRoutes    SipNumberRoute[]
+  callSessions CallSession[]
 
   @@index([tenantId, isActive, createdAt(sort: Desc)])
   @@map("agent_configs")
@@ -280,6 +326,7 @@ model ConversationSession {
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   agentConfig     AgentConfig      @relation(fields: [agentConfigId], references: [id], onDelete: Restrict)
   toolInvocations ToolInvocation[]
+  callSession     CallSession?
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@map("conversation_sessions")
@@ -306,4 +353,114 @@ model ToolInvocation {
 
   @@index([tenantId, sessionId, createdAt(sort: Desc)])
   @@map("tool_invocations")
+}
+
+model SipNumberRoute {
+  id                       String          @id @default(uuid()) @db.Uuid
+  tenantId                 String          @map("tenant_id") @db.Uuid
+  agentConfigId            String?         @map("agent_config_id") @db.Uuid
+  integrationId            String?         @map("integration_id") @db.Uuid
+  didNumber                String          @unique @map("did_number")
+  sipTrunkId               String?         @map("sip_trunk_id")
+  transferMode             SipTransferMode @default(SIP_REFER) @map("transfer_mode")
+  escalationPhone          String?         @map("escalation_phone")
+  recordingConsentRequired Boolean         @default(true) @map("recording_consent_required")
+  status                   SipRouteStatus  @default(ACTIVE)
+  createdAt                DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agentConfig AgentConfig? @relation(fields: [agentConfigId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("sip_number_routes")
+}
+
+model CallSession {
+  id                     String             @id @default(uuid()) @db.Uuid
+  tenantId               String             @map("tenant_id") @db.Uuid
+  sessionId              String?            @unique @map("session_id") @db.Uuid
+  agentConfigId          String             @map("agent_config_id") @db.Uuid
+  integrationId          String?            @map("integration_id") @db.Uuid
+  channel                SessionChannel     @default(SIP_PHONE)
+  status                 CallStatus         @default(RINGING)
+  livekitRoomName        String             @map("livekit_room_name")
+  sipCallId              String?            @map("sip_call_id")
+  sipParticipantIdentity String?            @map("sip_participant_identity")
+  didNumber              String?            @map("did_number")
+  callerMasked           String             @map("caller_masked")
+  consentAnnounced       Boolean            @default(false) @map("consent_announced")
+  consentAcknowledged    Boolean            @default(false) @map("consent_acknowledged")
+  outcomeTag             String?            @map("outcome_tag")
+  transferMode           SipTransferMode?   @map("transfer_mode")
+  transferStatus         CallTransferStatus @default(NONE) @map("transfer_status")
+  transferTargetMasked   String?            @map("transfer_target_masked")
+  summary                String?
+  encryptedTranscript    Bytes?             @map("encrypted_transcript")
+  encryptedTranscriptDek Bytes?             @map("encrypted_transcript_dek")
+  transcriptIv           Bytes?             @map("transcript_iv")
+  transcriptAuthTag      Bytes?             @map("transcript_auth_tag")
+  transcriptKmsKeyId     String?            @map("transcript_kms_key_id")
+  transcriptExpiresAt    DateTime?          @map("transcript_expires_at") @db.Timestamptz(6)
+  latencySummary         Json               @default("{}") @map("latency_summary")
+  failureReason          String?            @map("failure_reason")
+  startedAt              DateTime           @default(now()) @map("started_at") @db.Timestamptz(6)
+  answeredAt             DateTime?          @map("answered_at") @db.Timestamptz(6)
+  endedAt                DateTime?          @map("ended_at") @db.Timestamptz(6)
+  durationSeconds        Int                @default(0) @map("duration_seconds")
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agentConfig     AgentConfig          @relation(fields: [agentConfigId], references: [id], onDelete: Restrict)
+  session         ConversationSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  callbackTickets CallbackTicket[]
+  usageRecords    UsageRecord[]
+
+  @@index([tenantId, startedAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@index([livekitRoomName])
+  @@map("call_sessions")
+}
+
+model CallbackTicket {
+  id              String               @id @default(uuid()) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  callSessionId   String               @map("call_session_id") @db.Uuid
+  callerMasked    String               @map("caller_masked")
+  escalationPhone String?              @map("escalation_phone")
+  reason          String
+  notes           String?
+  status          CallbackTicketStatus @default(OPEN)
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  callSession CallSession @relation(fields: [callSessionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@map("callback_tickets")
+}
+
+model UsageRecord {
+  id                 String          @id @default(uuid()) @db.Uuid
+  tenantId           String          @map("tenant_id") @db.Uuid
+  callSessionId      String?         @map("call_session_id") @db.Uuid
+  sessionId          String?         @map("session_id") @db.Uuid
+  metricType         UsageMetricType @map("metric_type")
+  quantity           Float
+  unit               String
+  unitCostUsdMicros  Int             @map("unit_cost_usd_micros")
+  totalCostUsdMicros Int             @map("total_cost_usd_micros")
+  provider           String
+  metadata           Json            @default("{}")
+  recordedAt         DateTime        @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  callSession CallSession? @relation(fields: [callSessionId], references: [id], onDelete: SetNull)
+
+  @@unique([callSessionId, metricType])
+  @@index([tenantId, recordedAt(sort: Desc)])
+  @@index([tenantId, metricType, recordedAt(sort: Desc)])
+  @@map("usage_records")
 }

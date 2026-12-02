@@ -11,6 +11,14 @@ export interface VoiceLatencySummary {
   totalTurns: number;
   bargeInCount: number;
   reconnectCount: number;
+  murfSttSeconds: number;
+  murfTtsChars: number;
+}
+
+export interface RecordedTranscriptEntry {
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  timestamp: string;
 }
 
 function pct(values: number[], p: number): number | null {
@@ -25,10 +33,16 @@ export class VoiceLatencyTracker implements VoiceTelemetrySink {
   private readonly orchestratorTurnMs: number[] = [];
   private readonly ttsTtfbMs: number[] = [];
   private readonly bargeInStopMs: number[] = [];
+  private readonly transcript: RecordedTranscriptEntry[] = [];
   private reconnectCount = 0;
+  private murfSttSeconds = 0;
+  private murfTtsChars = 0;
 
-  public onSttFinal(metrics: { latencyMs: number }): void {
+  public onSttFinal(metrics: { latencyMs: number; transcriptLength?: number }): void {
     this.sttFinalMs.push(metrics.latencyMs);
+    // Estimate spoken audio window conservatively from transcript length (~14 chars/sec) with 1s floor
+    const chars = metrics.transcriptLength ?? 14;
+    this.murfSttSeconds += Math.max(1, Number((chars / 14).toFixed(2)));
   }
 
   public onTtsFirstByte(metrics: { ttfbMs: number }): void {
@@ -47,6 +61,34 @@ export class VoiceLatencyTracker implements VoiceTelemetrySink {
     this.orchestratorTurnMs.push(latencyMs);
   }
 
+  public recordTtsChars(text: string): void {
+    const trimmed = text.trim();
+    if (trimmed.length > 0) {
+      this.murfTtsChars += trimmed.length;
+    }
+  }
+
+  public recordTranscript(role: 'user' | 'assistant' | 'system', text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    this.transcript.push({
+      role,
+      text: trimmed,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  public getTranscript(): RecordedTranscriptEntry[] {
+    return [...this.transcript];
+  }
+
+  public getMeteredUsage(): { murfSttSeconds: number; murfTtsChars: number } {
+    return {
+      murfSttSeconds: Number(this.murfSttSeconds.toFixed(2)),
+      murfTtsChars: this.murfTtsChars,
+    };
+  }
+
   public getSummary(): VoiceLatencySummary {
     return {
       sttFinalP50Ms: pct(this.sttFinalMs, 50),
@@ -59,6 +101,8 @@ export class VoiceLatencyTracker implements VoiceTelemetrySink {
       totalTurns: this.orchestratorTurnMs.length,
       bargeInCount: this.bargeInStopMs.length,
       reconnectCount: this.reconnectCount,
+      murfSttSeconds: Number(this.murfSttSeconds.toFixed(2)),
+      murfTtsChars: this.murfTtsChars,
     };
   }
 }

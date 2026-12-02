@@ -1,0 +1,13 @@
+{
+  "trunk": {
+    "name": "nexus-outbound-sip-trunk",
+    "address": "sip.telnyx.com",
+    "transport": "SIP_TRANSPORT_TLS",
+    "numbers": [
+      "+2342010000000"
+    ],
+    "auth_username": "REPLACE_WITH_SIP_TRUNK_USERNAME",
+    "auth_password": "REPLACE_WITH_SIP_TRUNK_PASSWORD",
+    "media_encryption": "SIP_MEDIA_ENCRYPT_REQUIRE"
+  }
+}

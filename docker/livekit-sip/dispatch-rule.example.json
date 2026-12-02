@@ -1,0 +1,13 @@
+{
+  "name": "nexus-inbound-hotel-dispatch",
+  "rule": {
+    "dispatchRuleIndividual": {
+      "roomPrefix": "sip-call-"
+    }
+  },
+  "trunk_ids": [
+    "ST_REPLACE_WITH_INBOUND_TRUNK_ID"
+  ],
+  "hide_phone_number": false,
+  "metadata": "{\"channel\":\"SIP_PHONE\"}"
+}

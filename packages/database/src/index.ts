@@ -13,6 +13,12 @@ export {
   SessionChannel,
   SessionStatus,
   ToolInvocationStatus,
+  SipRouteStatus,
+  SipTransferMode,
+  CallStatus,
+  CallTransferStatus,
+  CallbackTicketStatus,
+  UsageMetricType,
 } from './generated/prisma/client.js';
 export type {
   Tenant,
@@ -25,4 +31,8 @@ export type {
   AgentConfig,
   ConversationSession,
   ToolInvocation,
+  SipNumberRoute,
+  CallSession,
+  CallbackTicket,
+  UsageRecord,
 } from './generated/prisma/client.js';

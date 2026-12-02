@@ -1,0 +1,16 @@
+{
+  "trunk": {
+    "name": "nexus-inbound-sip-trunk",
+    "numbers": [
+      "+2342010000000"
+    ],
+    "allowed_addresses": [
+      "0.0.0.0/0"
+    ],
+    "krisp_enabled": true,
+    "media_encryption": "SIP_MEDIA_ENCRYPT_REQUIRE",
+    "headers_to_attributes": {
+      "X-Nexus-Tenant-Id": "nexus.tenant_id"
+    }
+  }
+}

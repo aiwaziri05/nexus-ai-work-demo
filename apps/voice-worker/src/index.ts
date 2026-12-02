@@ -30,6 +30,10 @@ interface RoomDispatchMetadata {
   agentConfigId?: string;
   integrationId?: string;
   channel?: 'WEBRTC' | 'SIP_PHONE';
+  toNumber?: string;
+  fromNumber?: string;
+  sipCallId?: string;
+  sipParticipantIdentity?: string;
 }
 
 function parseRoomMetadata(raw: string | undefined): RoomDispatchMetadata {
@@ -50,10 +54,19 @@ export default defineAgent({
     await ctx.connect();
 
     const meta = parseRoomMetadata(ctx.room.metadata);
-    const tenantId = meta.tenantId ?? env.DEFAULT_TENANT_ID;
-    if (!tenantId) {
-      throw new Error('Room metadata.tenantId or DEFAULT_TENANT_ID is required to bootstrap voice session');
-    }
+
+    // Wait briefly for the caller participant (WebRTC or LiveKit SIP) so we can read native
+    // LiveKit SIP attributes (`sip.trunkPhoneNumber`, `sip.phoneNumber`, `sip.callID`).
+    const callerParticipant = await Promise.race([
+      ctx.waitForParticipant(),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1_500)),
+    ]);
+    const sipAttrs = callerParticipant?.attributes ?? {};
+    const toNumber = meta.toNumber ?? sipAttrs['sip.trunkPhoneNumber'];
+    const fromNumber = meta.fromNumber ?? sipAttrs['sip.phoneNumber'];
+    const sipCallId = meta.sipCallId ?? sipAttrs['sip.callID'];
+    const sipParticipantIdentity =
+      meta.sipParticipantIdentity ?? (sipAttrs['sip.callID'] ? callerParticipant?.identity : undefined);
 
     const tracker = new VoiceLatencyTracker();
     const coreApi = new CoreApiClient({
@@ -61,14 +74,64 @@ export default defineAgent({
       bearerToken: env.CORE_API_TOKEN,
     });
 
+    // Resolve tenant + agent from dialed DID on inbound SIP calls, or fall back to room metadata / DEFAULT_TENANT_ID
+    let tenantId = meta.tenantId ?? env.DEFAULT_TENANT_ID;
+    let agentConfigId = meta.agentConfigId;
+    let integrationId = meta.integrationId;
+    let channel: 'WEBRTC' | 'SIP_PHONE' = meta.channel ?? (toNumber ? 'SIP_PHONE' : 'WEBRTC');
+
+    if (toNumber) {
+      const resolved = await coreApi
+        .resolveSipDid({
+          toNumber,
+          fromNumber,
+        })
+        .catch(() => null);
+      if (resolved) {
+        tenantId = resolved.tenantId;
+        agentConfigId = resolved.agentConfigId;
+        integrationId = resolved.integrationId ?? undefined;
+        channel = 'SIP_PHONE';
+      }
+    }
+
+    if (!tenantId) {
+      throw new Error(
+        'Room metadata (tenantId or toNumber), SIP DID route, or DEFAULT_TENANT_ID is required to bootstrap voice session',
+      );
+    }
+
     const bootstrapped = await coreApi.bootstrapSession({
       tenantId,
-      channel: meta.channel ?? 'WEBRTC',
-      agentConfigId: meta.agentConfigId,
-      integrationId: meta.integrationId,
+      channel,
+      agentConfigId,
+      integrationId,
     });
+
+    // Register CallSession in Core API (RINGING -> ACTIVE -> COMPLETED/ABANDONED)
+    const callRecord = await coreApi
+      .startCall({
+        tenantId,
+        sessionId: bootstrapped.sessionId,
+        agentConfigId: bootstrapped.agentConfigId,
+        integrationId,
+        channel,
+        livekitRoomName: ctx.room.name ?? `room-${Date.now()}`,
+        sipCallId,
+        sipParticipantIdentity,
+        didNumber: toNumber,
+        callerNumber: fromNumber,
+      })
+      .catch((err) => {
+        console.warn(
+          '[VOICE-WORKER] startCall failed (continuing voice session):',
+          err instanceof Error ? err.message : String(err),
+        );
+        return null;
+      });
+
     console.log(
-      `[VOICE-WORKER] Joined room "${ctx.room.name}" -> session ${bootstrapped.sessionId} (voice: ${bootstrapped.murfVoiceId}, stt: ${bootstrapped.murfSttModel})`,
+      `[VOICE-WORKER] Joined room "${ctx.room.name}" -> session ${bootstrapped.sessionId}, call ${callRecord?.id ?? 'untracked'} (voice: ${bootstrapped.murfVoiceId}, stt: ${bootstrapped.murfSttModel})`,
     );
 
     const speechFactory = new MurfSpeechProviderFactory({
@@ -95,6 +158,11 @@ export default defineAgent({
     sttPlugin.prewarm();
     ttsPlugin.prewarm();
 
+    let callOutcome: 'RESOLVED' | 'TRANSFERRED' | 'CALLBACK_SCHEDULED' | 'ABANDONED' | 'FAILED_UPSTREAM' =
+      'RESOLVED';
+    let finalized = false;
+    const callStartedAtMs = Date.now();
+
     const coreLlm = new NexusApiLlm({
       coreApi,
       tenantId,
@@ -105,6 +173,25 @@ export default defineAgent({
         console.log(
           `[VOICE-WORKER] Session ${bootstrapped.sessionId} escalated (${esc.reason}) -> ${esc.escalationPhone ?? 'callback queue'}`,
         );
+        if (callRecord) {
+          void coreApi
+            .initiateTransfer({
+              tenantId,
+              callId: callRecord.id,
+              reason: esc.reason,
+              targetPhone: esc.escalationPhone ?? undefined,
+            })
+            .then((res) => {
+              callOutcome = res.transferred ? 'TRANSFERRED' : 'CALLBACK_SCHEDULED';
+            })
+            .catch((err) => {
+              callOutcome = 'CALLBACK_SCHEDULED';
+              console.error(
+                '[VOICE-WORKER] initiateTransfer error:',
+                err instanceof Error ? err.message : String(err),
+              );
+            });
+        }
       },
     });
 
@@ -127,13 +214,58 @@ export default defineAgent({
       }),
     });
 
-    await session.say(`${bootstrapped.consentDisclosure} ${bootstrapped.greetingText}`);
+    const openingLine = `${bootstrapped.consentDisclosure} ${bootstrapped.greetingText}`.trim();
+    tracker.recordTtsChars(openingLine);
+    tracker.recordTranscript('assistant', openingLine);
+    await session.say(openingLine);
+
+    if (callRecord) {
+      await coreApi
+        .answerCall({
+          tenantId,
+          callId: callRecord.id,
+          consentAnnounced: true,
+          consentAcknowledged: true,
+        })
+        .catch(() => {});
+    }
+
     console.log(`[VOICE-WORKER] Greeting spoken for session ${bootstrapped.sessionId} — listening...`);
 
     ctx.addShutdownCallback(async () => {
+      if (finalized) return;
+      finalized = true;
+      const summary = tracker.getSummary();
+      const metered = tracker.getMeteredUsage();
+      const durationSeconds = Math.max(1, Math.round((Date.now() - callStartedAtMs) / 1000));
+
+      if (callRecord) {
+        await coreApi
+          .completeCall({
+            tenantId,
+            callId: callRecord.id,
+            finalStatus: summary.totalTurns === 0 ? 'ABANDONED' : 'COMPLETED',
+            outcomeTag: summary.totalTurns === 0 ? 'ABANDONED' : callOutcome,
+            durationSeconds,
+            transcript: tracker.getTranscript(),
+            latencySummary: summary as unknown as Record<string, unknown>,
+            usage: {
+              telephonySeconds: durationSeconds,
+              murfSttSeconds: metered.murfSttSeconds,
+              murfTtsChars: metered.murfTtsChars,
+            },
+          })
+          .catch((err) => {
+            console.error(
+              '[VOICE-WORKER] completeCall failed during shutdown:',
+              err instanceof Error ? err.message : String(err),
+            );
+          });
+      }
+
       console.log(
-        `[VOICE-WORKER] Session ${bootstrapped.sessionId} latency summary:`,
-        JSON.stringify(tracker.getSummary()),
+        `[VOICE-WORKER] Session ${bootstrapped.sessionId} finalized (${durationSeconds}s):`,
+        JSON.stringify(summary),
       );
     });
   },

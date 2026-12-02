@@ -52,7 +52,7 @@ describe('@nexus/database PostgreSQL RLS & constraints', () => {
 
     integrationAId = intA.id;
     integrationBId = intB.id;
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await db?.close();
@@ -175,6 +175,42 @@ describe('@nexus/database PostgreSQL RLS & constraints', () => {
           },
         }),
       ),
+    ).rejects.toThrow();
+  });
+
+  it('enforces RLS isolation and append-only immutability on Phase 5 usage_records', async () => {
+    const usageA = await db.runInTenantTx(tenantAId, (tx) =>
+      tx.usageRecord.create({
+        data: {
+          id: randomUUID(),
+          tenantId: tenantAId,
+          metricType: 'TELEPHONY_SECONDS',
+          quantity: 60,
+          unit: 'seconds',
+          unitCostUsdMicros: 250,
+          totalCostUsdMicros: 15_000,
+          provider: 'livekit-sip',
+        },
+      }),
+    );
+
+    // Tenant B must NOT see Tenant A's usage records
+    const visibleToB = await db.runInTenantTx(tenantBId, (tx) => tx.usageRecord.findMany());
+    expect(visibleToB).toHaveLength(0);
+
+    // UPDATE must fail under app_runtime role (append-only billing ledger)
+    await expect(
+      db.runInTenantTx(tenantAId, (tx) =>
+        tx.usageRecord.update({
+          where: { id: usageA.id },
+          data: { quantity: 0 },
+        }),
+      ),
+    ).rejects.toThrow();
+
+    // DELETE must fail under app_runtime role
+    await expect(
+      db.runInTenantTx(tenantAId, (tx) => tx.usageRecord.delete({ where: { id: usageA.id } })),
     ).rejects.toThrow();
   });
 });

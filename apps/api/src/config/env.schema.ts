@@ -39,6 +39,10 @@ export const envSchema = z.object({
   OBSERVE_APP_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   OBSERVE_APP_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   SENTRY_DSN: z.preprocess(emptyToUndefined, z.string().optional()),
+  LIVEKIT_URL: z.preprocess(emptyToUndefined, z.string().optional()),
+  LIVEKIT_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  LIVEKIT_API_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
+  SIP_OUTBOUND_TRUNK_ID: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

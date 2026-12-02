@@ -8,6 +8,7 @@ import { NormalizedExceptionFilter } from './common/normalized-exception.filter.
 import { envSchema } from './config/env.schema.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { CallsModule } from './modules/calls/calls.module.js';
 import { CredentialsModule } from './modules/credentials/credentials.module.js';
 import { DatabaseModule } from './modules/database/database.module.js';
 import { GatewayModule } from './modules/gateway/gateway.module.js';
@@ -15,6 +16,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { IntegrationsModule } from './modules/integrations/integrations.module.js';
 import { OrchestrationModule } from './modules/orchestration/orchestration.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
+import { UsageModule } from './modules/usage/usage.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -51,6 +53,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GatewayModule,
     WebhooksModule,
     OrchestrationModule,
+    UsageModule,
+    CallsModule,
   ],
   providers: [
     {
