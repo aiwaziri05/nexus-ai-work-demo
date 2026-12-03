@@ -4,3 +4,4 @@ export * from './domains/hotel.js';
 export * from './api.js';
 export * from './orchestration.js';
 export * from './telephony.js';
+export * from './admin.js';

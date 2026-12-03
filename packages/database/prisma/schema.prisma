@@ -115,6 +115,32 @@ enum UsageMetricType {
   PMS_API_CALLS
 }
 
+enum AdminRole {
+  SUPER_ADMIN
+  FDE_ENGINEER
+  OPS_SUPPORT
+  FINANCE_VIEWER
+}
+
+enum AdminUserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum SubscriptionPlanCode {
+  PILOT
+  STARTER
+  GROWTH
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
 model Tenant {
   id              String         @id @default(uuid()) @db.Uuid
   slug            String         @unique
@@ -139,6 +165,7 @@ model Tenant {
   callSessions         CallSession[]
   callbackTickets      CallbackTicket[]
   usageRecords         UsageRecord[]
+  subscription         TenantSubscription?
 
   @@map("tenants")
 }
@@ -463,4 +490,58 @@ model UsageRecord {
   @@index([tenantId, recordedAt(sort: Desc)])
   @@index([tenantId, metricType, recordedAt(sort: Desc)])
   @@map("usage_records")
+}
+
+model AdminUser {
+  id           String          @id @default(uuid()) @db.Uuid
+  email        String          @unique
+  name         String
+  role         AdminRole
+  passwordHash String          @map("password_hash")
+  mfaEnabled   Boolean         @default(true) @map("mfa_enabled")
+  status       AdminUserStatus @default(ACTIVE)
+  lastLoginAt  DateTime?       @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  auditLogs AdminAuditLog[]
+
+  @@map("admin_users")
+}
+
+model AdminAuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  actorSubject   String   @map("actor_subject")
+  actorRole      String   @map("actor_role")
+  targetTenantId String?  @map("target_tenant_id") @db.Uuid
+  action         String
+  resourceType   String   @map("resource_type")
+  resourceId     String?  @map("resource_id")
+  redactedDiff   Json     @default("{}") @map("redacted_diff")
+  ipAddress      String?  @map("ip_address")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actorUser AdminUser? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)])
+  @@index([targetTenantId, createdAt(sort: Desc)])
+  @@map("admin_audit_logs")
+}
+
+model TenantSubscription {
+  id                 String               @id @default(uuid()) @db.Uuid
+  tenantId           String               @unique @map("tenant_id") @db.Uuid
+  planCode           SubscriptionPlanCode @default(PILOT) @map("plan_code")
+  status             SubscriptionStatus   @default(TRIAL)
+  monthlyFeeUsdCents Int                  @default(0) @map("monthly_fee_usd_cents")
+  monthlyMinuteQuota Int                  @default(500) @map("monthly_minute_quota")
+  externalBillingId  String?              @map("external_billing_id")
+  currentPeriodEnd   DateTime             @map("current_period_end") @db.Timestamptz(6)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_subscriptions")
 }

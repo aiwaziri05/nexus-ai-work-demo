@@ -1,0 +1,14 @@
+{
+  "..\\..\\..\\node_modules\\.pnpm\\next@15.5.29_@opentelemetry_fdc517eee353d74940f1eacb79782952\\node_modules\\next\\dist\\client\\index.js -> ../pages/_app": {
+    "id": 127,
+    "files": [
+      "static/chunks/127.49a1efe233164646.js"
+    ]
+  },
+  "..\\..\\..\\node_modules\\.pnpm\\next@15.5.29_@opentelemetry_fdc517eee353d74940f1eacb79782952\\node_modules\\next\\dist\\client\\index.js -> ../pages/_error": {
+    "id": 7882,
+    "files": [
+      "static/chunks/882.6accacc9925cef3d.js"
+    ]
+  }
+}

@@ -213,4 +213,35 @@ describe('@nexus/database PostgreSQL RLS & constraints', () => {
       db.runInTenantTx(tenantAId, (tx) => tx.usageRecord.delete({ where: { id: usageA.id } })),
     ).rejects.toThrow();
   });
+
+  it('enforces append-only immutability on Phase 6 admin_audit_logs under app_runtime role', async () => {
+    const auditEntry = await db.runInTenantTx(tenantAId, (tx) =>
+      tx.adminAuditLog.create({
+        data: {
+          id: randomUUID(),
+          actorSubject: 'fde@nexus.local',
+          actorRole: 'FDE_ENGINEER',
+          targetTenantId: tenantAId,
+          action: 'CREDENTIAL_ROTATED',
+          resourceType: 'credential_record',
+          redactedDiff: { maskedHint: '****1234' },
+        },
+      }),
+    );
+
+    await expect(
+      db.runInTenantTx(tenantAId, (tx) =>
+        tx.adminAuditLog.update({
+          where: { id: auditEntry.id },
+          data: { action: 'TAMPERED' },
+        }),
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      db.runInTenantTx(tenantAId, (tx) =>
+        tx.adminAuditLog.delete({ where: { id: auditEntry.id } }),
+      ),
+    ).rejects.toThrow();
+  });
 });

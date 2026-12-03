@@ -19,6 +19,10 @@ export {
   CallTransferStatus,
   CallbackTicketStatus,
   UsageMetricType,
+  AdminRole,
+  AdminUserStatus,
+  SubscriptionPlanCode,
+  SubscriptionStatus,
 } from './generated/prisma/client.js';
 export type {
   Tenant,
@@ -35,4 +39,7 @@ export type {
   CallSession,
   CallbackTicket,
   UsageRecord,
+  AdminUser,
+  AdminAuditLog,
+  TenantSubscription,
 } from './generated/prisma/client.js';

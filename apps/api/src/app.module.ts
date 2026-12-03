@@ -6,6 +6,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { CorrelationIdMiddleware } from './common/correlation-id.js';
 import { NormalizedExceptionFilter } from './common/normalized-exception.filter.js';
 import { envSchema } from './config/env.schema.js';
+import { AdminModule } from './modules/admin/admin.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { CallsModule } from './modules/calls/calls.module.js';
@@ -55,6 +56,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     OrchestrationModule,
     UsageModule,
     CallsModule,
+    AdminModule,
   ],
   providers: [
     {

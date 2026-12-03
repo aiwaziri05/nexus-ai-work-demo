@@ -1,0 +1,12 @@
+{
+  "/_not-found/page": "/_not-found",
+  "/agents/page": "/agents",
+  "/health/page": "/health",
+  "/integrations/page": "/integrations",
+  "/logs/page": "/logs",
+  "/calls/page": "/calls",
+  "/page": "/",
+  "/subscriptions/page": "/subscriptions",
+  "/usage/page": "/usage",
+  "/tenants/page": "/tenants"
+}

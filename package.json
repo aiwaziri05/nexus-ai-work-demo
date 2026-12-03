@@ -16,6 +16,7 @@
     "db:generate": "pnpm --filter @nexus/database run generate",
     "db:migrate": "pnpm --filter @nexus/database run migrate:deploy",
     "dev:api": "pnpm --filter @nexus/api run start:dev",
+    "dev:control-center": "pnpm --filter @nexus/control-center run dev",
     "dev:mock-pms": "pnpm --filter @nexus/mock-pms run start",
     "dev:voice-worker": "pnpm --filter @nexus/voice-worker run dev",
     "dev:seed-voice-demo": "node scripts/seed-voice-demo.mjs",

@@ -71,6 +71,36 @@ export class TokenService {
     };
   }
 
+  public issueAdminToken(params: {
+    subject: string;
+    role: 'SUPER_ADMIN' | 'FDE_ENGINEER' | 'OPS_SUPPORT' | 'FINANCE_VIEWER';
+    ttlSeconds: number;
+  }): { accessToken: string; expiresAt: string } {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expSec = nowSec + params.ttlSeconds;
+
+    const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payload = base64UrlEncode(
+      JSON.stringify({
+        sub: params.subject,
+        role: params.role,
+        aud: this.audience,
+        iat: nowSec,
+        exp: expSec,
+      } satisfies JwtPayload),
+    );
+
+    const signingInput = `${header}.${payload}`;
+    const signature = base64UrlEncode(
+      createHmac('sha256', this.secret).update(signingInput).digest(),
+    );
+
+    return {
+      accessToken: `${signingInput}.${signature}`,
+      expiresAt: new Date(expSec * 1000).toISOString(),
+    };
+  }
+
   public verifyBearerToken(token: string): AuthPrincipal {
     const parts = token.split('.');
     if (parts.length !== 3) {
