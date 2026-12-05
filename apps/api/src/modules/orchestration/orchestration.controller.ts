@@ -71,4 +71,76 @@ export class OrchestrationController {
   ) {
     return this.orchestration.processTurn(tenantId, sessionId, body, simulatedFault);
   }
+
+  /**
+   * Low-latency SSE turn stream for `apps/voice-worker`.
+   * Streams Gemini text deltas and real `tool_start` signals directly to Murf TTS
+   * so time-to-first-audio drops from multi-second blocking waits to sub-second streaming.
+   */
+  @Post('sessions/:sessionId/turns/stream')
+  @HttpCode(200)
+  @Roles('SUPER_ADMIN', 'FDE_ENGINEER', 'TENANT_OPERATOR', 'TENANT_SERVICE')
+  public processTurnStream(
+    @Param('tenantId', { schema: uuidSchema }) tenantId: string,
+    @Param('sessionId', { schema: uuidSchema }) sessionId: string,
+    @Body({ schema: sessionTurnInputSchema }) body: SessionTurnInput,
+    @Headers('x-mock-fault') simulatedFault?: string,
+  ): Response {
+    const encoder = new TextEncoder();
+    const orchestration = this.orchestration;
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let closed = false;
+        const sendEvent = (event: string, data: unknown) => {
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            closed = true;
+          }
+        };
+
+        try {
+          const result = await orchestration.processTurn(
+            tenantId,
+            sessionId,
+            body,
+            simulatedFault,
+            (ev) => {
+              if (ev.type === 'delta') {
+                sendEvent('delta', { text: ev.text });
+              } else if (ev.type === 'tool_start') {
+                sendEvent('tool_start', { toolName: ev.toolName, operation: ev.operation });
+              }
+            },
+          );
+          sendEvent('done', result);
+        } catch (err) {
+          sendEvent('error', {
+            message: err instanceof Error ? err.message : 'Orchestration turn failed',
+          });
+        } finally {
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // ignore already closed
+            }
+          }
+        }
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  }
 }

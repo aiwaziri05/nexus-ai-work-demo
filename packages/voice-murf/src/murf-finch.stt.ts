@@ -214,6 +214,13 @@ export class MurfFinchSpeechStream extends stt.SpeechStream {
       return;
     }
 
+    // Drop pure punctuation or very low-confidence background noise hallucinations
+    const hasAlnum = /[a-z0-9]/i.test(text);
+    const confidence = typeof msg.confidence === 'number' ? msg.confidence : 0.9;
+    if (!hasAlnum || (confidence < 0.5 && text.length < 12)) {
+      return;
+    }
+
     this.markProviderProgress();
 
     const kind = (msg.type ?? '').toLowerCase();

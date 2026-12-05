@@ -29,7 +29,13 @@ export interface LlmGenerateResult {
   finishReason: string;
 }
 
+export type LlmStreamChunk = {
+  type: 'text';
+  text: string;
+};
+
 export interface LlmProvider {
   readonly providerKey: LlmProviderKey;
   generate(request: LlmGenerateRequest): Promise<LlmGenerateResult>;
+  generateStream?(request: LlmGenerateRequest): AsyncGenerator<LlmStreamChunk, LlmGenerateResult, void>;
 }

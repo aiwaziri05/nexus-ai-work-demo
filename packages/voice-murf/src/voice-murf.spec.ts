@@ -285,18 +285,25 @@ describe('@nexus/voice-murf (Murf Finch STT + Murf Falcon TTS + Nigerian English
     });
 
     const stream = falcon.stream();
+    stream.pushText('One moment while I check our system.');
+    stream.flush();
     stream.pushText('Verified room availability for Friday.');
     stream.flush();
     stream.endInput();
 
     const frames: AudioFrame[] = [];
+    let endOfStreamCount = 0;
     for await (const item of stream) {
-      if (item !== tts.SynthesizeStream.END_OF_STREAM) {
+      if (item === tts.SynthesizeStream.END_OF_STREAM) {
+        endOfStreamCount += 1;
+      } else {
         frames.push(item.frame);
       }
     }
 
-    expect(frames).toHaveLength(2); // 1920 bytes / 960 bytes per 20ms frame
+    // Both segments (filler + real reply) must produce audio frames with only ONE final END_OF_STREAM
+    expect(frames).toHaveLength(4);
+    expect(endOfStreamCount).toBe(1);
     expect(frames[0]?.sampleRate).toBe(24_000);
     expect(ttfbMs).toBeGreaterThanOrEqual(0);
     expect(ttsFramesReceived[0]).toHaveProperty('voice_config');

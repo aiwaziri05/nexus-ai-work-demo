@@ -128,6 +128,32 @@ export class CallsService {
     });
   }
 
+  public async deleteSipRoute(tenantId: string, routeId: string) {
+    return this.db.runInTenantTx(tenantId, async (tx) => {
+      const existing = await tx.sipNumberRoute.findFirst({
+        where: { id: routeId, tenantId },
+      });
+      if (!existing) {
+        throw new NotFoundException('SIP route not found for tenant');
+      }
+      await tx.sipNumberRoute.delete({ where: { id: existing.id } });
+      return { deleted: true, id: existing.id, didNumber: existing.didNumber };
+    });
+  }
+
+  /**
+   * Reassigns an existing DID (or creates a new route) to `tenantId`.
+   * Restricted at controller level to platform operators (`SUPER_ADMIN`, `FDE_ENGINEER`).
+   */
+  public async upsertSipRouteForTenant(tenantId: string, input: CreateSipRouteInput) {
+    await this.db.runAsSystem(async (prisma) => {
+      await prisma.sipNumberRoute.deleteMany({
+        where: { didNumber: input.didNumber },
+      });
+    });
+    return this.createSipRoute(tenantId, input);
+  }
+
   public async listSipRoutes(tenantId: string) {
     return this.db.runInTenantTx(tenantId, async (tx) => {
       const rows = await tx.sipNumberRoute.findMany({

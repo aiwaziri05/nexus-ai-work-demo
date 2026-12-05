@@ -53,6 +53,9 @@ importers:
       '@nexus/adapter-mews':
         specifier: workspace:*
         version: link:../../packages/adapters/mews
+      '@nexus/adapter-mock-clinic':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mock-clinic
       '@nexus/adapter-mock-hotel':
         specifier: workspace:*
         version: link:../../packages/adapters/mock-hotel
@@ -90,6 +93,9 @@ importers:
       '@nestjs/testing':
         specifier: ^12.0.1
         version: 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.3)(@nestjs/platform-express@12.6.3)
+      '@nexus/mock-clinic':
+        specifier: workspace:*
+        version: link:../mock-clinic
       '@nexus/mock-pms':
         specifier: workspace:*
         version: link:../mock-pms
@@ -166,6 +172,22 @@ importers:
       tailwindcss:
         specifier: ^4.1.8
         version: 4.3.5
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  apps/mock-clinic:
+    dependencies:
+      zod:
+        specifier: ^4.3.6
+        version: 4.6.7
+    devDependencies:
+      '@nexus/tsconfig':
+        specifier: workspace:*
+        version: link:../../packages/tsconfig
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.4
       typescript:
         specifier: ^6.0.2
         version: 6.0.3
@@ -253,6 +275,28 @@ importers:
       vitest:
         specifier: ^4.1.2
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(@vitest/coverage-v8@4.1.12)(vite@8.4.1(@types/node@24.19.4)(jiti@2.7.0))
+
+  packages/adapters/mock-clinic:
+    dependencies:
+      '@nexus/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@nexus/integration-sdk':
+        specifier: workspace:*
+        version: link:../../integration-sdk
+      zod:
+        specifier: ^4.3.6
+        version: 4.6.7
+    devDependencies:
+      '@nexus/tsconfig':
+        specifier: workspace:*
+        version: link:../../tsconfig
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.4
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/adapters/mock-hotel:
     dependencies:

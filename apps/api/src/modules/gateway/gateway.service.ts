@@ -2,18 +2,29 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  CLINIC_OPERATIONS,
   HOTEL_OPERATIONS,
   IntegrationError,
   availabilityResultSchema,
+  bookAppointmentInputSchema,
+  cancelAppointmentInputSchema,
+  cancelAppointmentOutputSchema,
   cancelReservationInputSchema,
   cancellationResultSchema,
+  checkAppointmentSlotsInputSchema,
+  checkAppointmentSlotsOutputSchema,
   checkAvailabilityInputSchema,
+  clinicAppointmentSchema,
   createReservationInputSchema,
+  getAppointmentInputSchema,
   getReservationInputSchema,
   getRoomRatesInputSchema,
   isIntegrationError,
+  listClinicServicesInputSchema,
+  listClinicServicesOutputSchema,
   reservationRecordSchema,
   roomRatesResultSchema,
+  type ClinicOperations,
   type ExecutionContext,
   type HotelOperations,
   type OperationExecutionEnvelope,
@@ -305,14 +316,24 @@ export class GatewayService implements OnModuleDestroy {
         simulatedFault: adapter.isSimulated ? params.simulatedFault : undefined,
       };
 
-      const rawOutput = await this.dispatchToHotelAdapter(
-        adapter as HotelOperations,
-        params.operation,
-        validatedInput,
-        credential,
-        vendorConfig,
-        execCtx,
-      );
+      const rawOutput =
+        adapter.domain === 'clinic'
+          ? await this.dispatchToClinicAdapter(
+              adapter as ClinicOperations,
+              params.operation,
+              validatedInput,
+              credential,
+              vendorConfig,
+              execCtx,
+            )
+          : await this.dispatchToHotelAdapter(
+              adapter as HotelOperations,
+              params.operation,
+              validatedInput,
+              credential,
+              vendorConfig,
+              execCtx,
+            );
 
       // Stage 9: Validate canonical output, complete idempotency record, commit audit log
       const normalizedOutput = this.validateOperationOutput(params.operation, rawOutput);
@@ -518,6 +539,11 @@ export class GatewayService implements OnModuleDestroy {
       [HOTEL_OPERATIONS.GET_RESERVATION]: getReservationInputSchema,
       [HOTEL_OPERATIONS.CREATE_RESERVATION]: createReservationInputSchema,
       [HOTEL_OPERATIONS.CANCEL_RESERVATION]: cancelReservationInputSchema,
+      [CLINIC_OPERATIONS.LIST_SERVICES]: listClinicServicesInputSchema,
+      [CLINIC_OPERATIONS.CHECK_APPOINTMENT_SLOTS]: checkAppointmentSlotsInputSchema,
+      [CLINIC_OPERATIONS.GET_APPOINTMENT]: getAppointmentInputSchema,
+      [CLINIC_OPERATIONS.BOOK_APPOINTMENT]: bookAppointmentInputSchema,
+      [CLINIC_OPERATIONS.CANCEL_APPOINTMENT]: cancelAppointmentInputSchema,
     };
 
     const schema = schemaMap[operation];
@@ -553,6 +579,11 @@ export class GatewayService implements OnModuleDestroy {
       [HOTEL_OPERATIONS.GET_RESERVATION]: reservationRecordSchema.nullable(),
       [HOTEL_OPERATIONS.CREATE_RESERVATION]: reservationRecordSchema,
       [HOTEL_OPERATIONS.CANCEL_RESERVATION]: cancellationResultSchema,
+      [CLINIC_OPERATIONS.LIST_SERVICES]: listClinicServicesOutputSchema,
+      [CLINIC_OPERATIONS.CHECK_APPOINTMENT_SLOTS]: checkAppointmentSlotsOutputSchema,
+      [CLINIC_OPERATIONS.GET_APPOINTMENT]: clinicAppointmentSchema,
+      [CLINIC_OPERATIONS.BOOK_APPOINTMENT]: clinicAppointmentSchema,
+      [CLINIC_OPERATIONS.CANCEL_APPOINTMENT]: cancelAppointmentOutputSchema,
     };
 
     const schema = schemaMap[operation];
@@ -608,6 +639,34 @@ export class GatewayService implements OnModuleDestroy {
         throw new IntegrationError({
           code: 'CAPABILITY_NOT_SUPPORTED',
           message: `Unsupported hotel operation: ${operation}`,
+          retryable: false,
+        });
+    }
+  }
+
+  private async dispatchToClinicAdapter(
+    adapter: ClinicOperations,
+    operation: string,
+    input: unknown,
+    credential: Record<string, unknown>,
+    vendorConfig: Record<string, unknown>,
+    ctx: ExecutionContext,
+  ): Promise<unknown> {
+    switch (operation) {
+      case CLINIC_OPERATIONS.LIST_SERVICES:
+        return adapter.listServices(input as never, credential, vendorConfig, ctx);
+      case CLINIC_OPERATIONS.CHECK_APPOINTMENT_SLOTS:
+        return adapter.checkAppointmentSlots(input as never, credential, vendorConfig, ctx);
+      case CLINIC_OPERATIONS.GET_APPOINTMENT:
+        return adapter.getAppointment(input as never, credential, vendorConfig, ctx);
+      case CLINIC_OPERATIONS.BOOK_APPOINTMENT:
+        return adapter.bookAppointment(input as never, credential, vendorConfig, ctx);
+      case CLINIC_OPERATIONS.CANCEL_APPOINTMENT:
+        return adapter.cancelAppointment(input as never, credential, vendorConfig, ctx);
+      default:
+        throw new IntegrationError({
+          code: 'CAPABILITY_NOT_SUPPORTED',
+          message: `Unsupported clinic operation: ${operation}`,
           retryable: false,
         });
     }

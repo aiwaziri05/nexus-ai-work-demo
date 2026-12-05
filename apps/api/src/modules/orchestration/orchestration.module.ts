@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { GatewayModule } from '../gateway/gateway.module.js';
 import { IntegrationsModule } from '../integrations/integrations.module.js';
+import { BusinessSnapshotCacheService } from './business-snapshot-cache.service.js';
 import { GeminiLlmProvider } from './llm/gemini-llm.provider.js';
 import { LlmRegistryService } from './llm/llm-registry.service.js';
 import { MockLlmProvider } from './llm/mock-llm.provider.js';
@@ -13,6 +14,7 @@ import { ToolCatalogService } from './tool-catalog.service.js';
   imports: [IntegrationsModule, GatewayModule],
   controllers: [OrchestrationController],
   providers: [
+    BusinessSnapshotCacheService,
     GeminiLlmProvider,
     OpenAiLlmProvider,
     MockLlmProvider,
@@ -20,6 +22,6 @@ import { ToolCatalogService } from './tool-catalog.service.js';
     ToolCatalogService,
     OrchestrationService,
   ],
-  exports: [OrchestrationService, ToolCatalogService, LlmRegistryService],
+  exports: [OrchestrationService, ToolCatalogService, LlmRegistryService, BusinessSnapshotCacheService],
 })
 export class OrchestrationModule {}

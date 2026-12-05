@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "pid": 32224,
+  "transport": "streamable-http",
+  "url": "http://127.0.0.1:49872/mcp",
+  "sessionToken": "b34122ef71585871aef5c30569716b4d54e9cbb918af82f6e790e8f9c4438adb",
+  "workspaceFolders": [
+    "c:\\xampp\\htdocs\\projects\\nextjs\\nexus-ai-work-demo"
+  ],
+  "createdAt": "2026-12-05T18:42:39.728Z"
+}

@@ -43,7 +43,7 @@ import {
   voiceWorkerEnvSchema,
 } from './config.js';
 import { CoreApiClient } from './core-api.client.js';
-import { NexusApiLlm } from './nexus-api.llm.js';
+import { NexusApiLlm, isLikelyBackgroundNoise } from './nexus-api.llm.js';
 import { VoiceLatencyTracker } from './telemetry.js';
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -85,6 +85,65 @@ describe('@nexus/voice-worker (LiveKit Node.js + Murf Finch/Falcon + Core API Br
             escalationPhone: '+2348001234567',
           }),
         );
+        return;
+      }
+
+      if (url.endsWith('/turns/stream')) {
+        if (simulateSlowToolDelayMs > 0) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+          res.write(
+            `event: tool_start\ndata: ${JSON.stringify({ toolName: 'hotel_check_availability', operation: 'hotel.checkAvailability' })}\n\n`,
+          );
+          await new Promise((r) => setTimeout(r, simulateSlowToolDelayMs));
+          const reply =
+            'We have two Deluxe King rooms available this Friday at 125,000 Naira per night.';
+          res.write(`event: delta\ndata: ${JSON.stringify({ text: 'We have two Deluxe King rooms ' })}\n\n`);
+          res.write(
+            `event: delta\ndata: ${JSON.stringify({ text: 'available this Friday at 125,000 Naira per night.' })}\n\n`,
+          );
+          res.write(
+            `event: done\ndata: ${JSON.stringify({
+              sessionId: '11111111-1111-4111-8111-111111111111',
+              status: 'ACTIVE',
+              reply,
+              usage: { inputTokens: 95, outputTokens: 24 },
+            })}\n\n`,
+          );
+          res.end();
+          return;
+        }
+        const msg = String(body.message ?? '').toLowerCase();
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+        if (msg.includes('front desk')) {
+          const reply = 'Transferring you to our front desk now.';
+          res.write(`event: delta\ndata: ${JSON.stringify({ text: reply })}\n\n`);
+          res.write(
+            `event: done\ndata: ${JSON.stringify({
+              sessionId: '11111111-1111-4111-8111-111111111111',
+              status: 'ESCALATED',
+              reply,
+              escalation: {
+                reason: 'USER_REQUESTED_HUMAN',
+                escalationPhone: '+2348001234567',
+              },
+              usage: { inputTokens: 60, outputTokens: 15 },
+            })}\n\n`,
+          );
+          res.end();
+          return;
+        }
+        const reply = 'Check-in starts at 3:00 PM and our rooftop pool is open until 10:00 PM.';
+        res.write(`event: delta\ndata: ${JSON.stringify({ text: 'Check-in starts at 3:00 PM ' })}\n\n`);
+        res.write(`event: delta\ndata: ${JSON.stringify({ text: 'and our rooftop pool is open until 10:00 PM.' })}\n\n`);
+        res.write(
+          `event: done\ndata: ${JSON.stringify({
+            sessionId: '11111111-1111-4111-8111-111111111111',
+            status: 'ACTIVE',
+            reply,
+            usage: { inputTokens: 80, outputTokens: 18 },
+          })}\n\n`,
+        );
+        res.end();
         return;
       }
 
@@ -235,9 +294,37 @@ describe('@nexus/voice-worker (LiveKit Node.js + Murf Finch/Falcon + Core API Br
       }
     }
 
-    expect(chunks.length).toBe(2); // [filler, grounded PMS reply]
+    expect(chunks.length).toBe(3); // [tool-only ack, delta 1, delta 2]
     expect(chunks[0]).toContain('One moment');
-    expect(chunks[1]).toContain('125,000 Naira');
+    expect(chunks.slice(1).join('')).toContain('125,000 Naira');
+
+    // Fast non-tool streaming turn emits ZERO filler and streams deltas directly
+    simulateSlowToolDelayMs = 0;
+    const fastCtx = llm.ChatContext.empty();
+    fastCtx.addMessage({ role: 'user', content: 'What time is check-in?' });
+    const fastChunks: string[] = [];
+    for await (const chunk of nexusLlm.chat({ chatCtx: fastCtx })) {
+      if (chunk.delta?.content) {
+        fastChunks.push(chunk.delta.content);
+      }
+    }
+    expect(fastChunks.join('')).toContain('3:00 PM');
+    expect(fastChunks.join('')).not.toContain('One moment');
+
+    // Background noise artifacts are silently suppressed
+    expect(isLikelyBackgroundNoise('um')).toBe(true);
+    expect(isLikelyBackgroundNoise('...')).toBe(true);
+    expect(isLikelyBackgroundNoise('yes')).toBe(false);
+    expect(isLikelyBackgroundNoise('no')).toBe(false);
+    const noiseCtx = llm.ChatContext.empty();
+    noiseCtx.addMessage({ role: 'user', content: 'hmm.' });
+    const noiseChunks: string[] = [];
+    for await (const chunk of nexusLlm.chat({ chatCtx: noiseCtx })) {
+      if (chunk.delta?.content) {
+        noiseChunks.push(chunk.delta.content);
+      }
+    }
+    expect(noiseChunks.length).toBe(0);
 
     // 3. Reply -> MurfFalconTTS produces aligned 24 kHz PCM frames
     const ttsStream = speechFactory.createTts({ voiceId: session.murfVoiceId }).stream();
@@ -264,7 +351,7 @@ describe('@nexus/voice-worker (LiveKit Node.js + Murf Finch/Falcon + Core API Br
     expect(escalatedReason).toBe('USER_REQUESTED_HUMAN');
 
     const summary = tracker.getSummary();
-    expect(summary.totalTurns).toBe(2);
+    expect(summary.totalTurns).toBe(3);
     expect(summary.sttFinalP50Ms).not.toBeNull();
     expect(summary.ttsTtfbP50Ms).not.toBeNull();
     expect(summary.murfTtsChars).toBeGreaterThan(20);

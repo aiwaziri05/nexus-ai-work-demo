@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
 import {
   answerCallSchema,
   completeCallSchema,
@@ -28,6 +28,24 @@ export class CallsController {
     @Body({ schema: createSipRouteSchema }) body: CreateSipRouteInput,
   ) {
     return this.calls.createSipRoute(tenantId, body);
+  }
+
+  @Put('sip-routes')
+  @Roles('SUPER_ADMIN', 'FDE_ENGINEER')
+  public upsertSipRoute(
+    @Param('tenantId', { schema: uuidSchema }) tenantId: string,
+    @Body({ schema: createSipRouteSchema }) body: CreateSipRouteInput,
+  ) {
+    return this.calls.upsertSipRouteForTenant(tenantId, body);
+  }
+
+  @Delete('sip-routes/:routeId')
+  @Roles('SUPER_ADMIN', 'FDE_ENGINEER')
+  public deleteSipRoute(
+    @Param('tenantId', { schema: uuidSchema }) tenantId: string,
+    @Param('routeId', { schema: uuidSchema }) routeId: string,
+  ) {
+    return this.calls.deleteSipRoute(tenantId, routeId);
   }
 
   @Get('sip-routes')

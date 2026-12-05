@@ -113,10 +113,10 @@ export class CoreApiClient {
   constructor(options: CoreApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    this.authHeaders = options.bearerToken
-      ? { Authorization: `Bearer ${options.bearerToken}` }
-      : options.adminApiKey
-        ? { 'x-api-key': options.adminApiKey }
+    this.authHeaders = options.adminApiKey
+      ? { 'x-api-key': options.adminApiKey }
+      : options.bearerToken
+        ? { Authorization: `Bearer ${options.bearerToken}` }
         : {};
   }
 
@@ -153,7 +153,11 @@ export class CoreApiClient {
     sessionId: string;
     message: string;
     correlationId?: string;
+    signal?: AbortSignal;
   }): Promise<VoiceTurnResponse> {
+    const signal = params.signal
+      ? AbortSignal.any([params.signal, AbortSignal.timeout(35_000)])
+      : AbortSignal.timeout(35_000);
     const res = await this.fetchImpl(
       `${this.baseUrl}/v1/tenants/${params.tenantId}/sessions/${params.sessionId}/turns`,
       {
@@ -164,7 +168,7 @@ export class CoreApiClient {
           ...(params.correlationId ? { 'X-Correlation-Id': params.correlationId } : {}),
         },
         body: JSON.stringify({ message: params.message }),
-        signal: AbortSignal.timeout(25_000),
+        signal,
       },
     );
 
@@ -172,6 +176,131 @@ export class CoreApiClient {
       throw new Error(`Core API turn execution failed with HTTP ${res.status}`);
     }
     return turnResponseSchema.parse(await res.json());
+  }
+
+  /**
+   * Streaming turn execution via Core API SSE (`/turns/stream`).
+   * Delivers Gemini text deltas and real `tool_start` signals incrementally so Murf TTS
+   * begins speaking on the very first clause. Transparently falls back to `executeTurn`
+   * if the server does not expose `/turns/stream` (HTTP 404).
+   */
+  public async executeTurnStream(
+    params: {
+      tenantId: string;
+      sessionId: string;
+      message: string;
+      correlationId?: string;
+      signal?: AbortSignal;
+    },
+    handlers: {
+      onDelta?: (text: string) => void;
+      onToolStart?: (ev: { toolName: string; operation: string }) => void;
+      onFallbackNonStreaming?: () => void;
+    },
+  ): Promise<VoiceTurnResponse> {
+    const signal = params.signal
+      ? AbortSignal.any([params.signal, AbortSignal.timeout(35_000)])
+      : AbortSignal.timeout(35_000);
+
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/v1/tenants/${params.tenantId}/sessions/${params.sessionId}/turns/stream`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...this.authHeaders,
+          ...(params.correlationId ? { 'X-Correlation-Id': params.correlationId } : {}),
+        },
+        body: JSON.stringify({ message: params.message }),
+        signal,
+      },
+    );
+
+    if (res.status === 404) {
+      handlers.onFallbackNonStreaming?.();
+      const turn = await this.executeTurn(params);
+      handlers.onDelta?.(turn.reply);
+      return turn;
+    }
+
+    if (!res.ok || !res.body) {
+      throw new Error(`Core API streaming turn failed with HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let currentEvent = 'message';
+    let finalTurn: VoiceTurnResponse | null = null;
+    let streamError: string | null = null;
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.replace(/\r$/, '');
+      if (line === '') {
+        currentEvent = 'message';
+        return;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        return;
+      }
+      if (!line.startsWith('data:')) {
+        return;
+      }
+      const dataStr = line.slice(5).trim();
+      if (!dataStr) {
+        return;
+      }
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (currentEvent === 'delta' && typeof payload.text === 'string' && payload.text.length > 0) {
+        handlers.onDelta?.(payload.text);
+      } else if (currentEvent === 'tool_start') {
+        handlers.onToolStart?.({
+          toolName: String(payload.toolName ?? ''),
+          operation: String(payload.operation ?? ''),
+        });
+      } else if (currentEvent === 'done') {
+        finalTurn = turnResponseSchema.parse(payload);
+      } else if (currentEvent === 'error') {
+        streamError = String(payload.message ?? 'Streaming turn error');
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf('\n');
+        while (nl !== -1) {
+          processLine(buffer.slice(0, nl));
+          buffer = buffer.slice(nl + 1);
+          nl = buffer.indexOf('\n');
+        }
+      }
+      if (buffer.trim().length > 0) {
+        processLine(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (streamError) {
+      throw new Error(streamError);
+    }
+    if (!finalTurn) {
+      throw new Error('Core API turn stream closed before final result');
+    }
+    return finalTurn;
   }
 
   public async resolveSipDid(params: {

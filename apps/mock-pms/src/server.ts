@@ -6,6 +6,8 @@ const apiKey = process.env.MOCK_PMS_API_KEY ?? 'mock-pms-dev-key';
 const handle = await startMockPmsServer({
   port,
   validApiKeys: [apiKey],
+  propertyName: 'Lagoon Grand Hotel & Spa Lagos',
+  seedDemoBookings: true,
 });
 
 console.log(`[SIMULATED MOCK-PMS] Listening on ${handle.url} (NOT a real production PMS)`);

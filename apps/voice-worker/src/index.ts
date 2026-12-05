@@ -45,9 +45,18 @@ function parseRoomMetadata(raw: string | undefined): RoomDispatchMetadata {
   }
 }
 
+const NOISE_RESISTANT_VAD_OPTIONS = {
+  // Note: @livekit/agents-plugin-silero uses MILLISECONDS for durations!
+  // Ignore ambient room noise, fan hum, distant TV/chatter, and short pops (<180ms)
+  activationThreshold: 0.72,
+  minSpeechDuration: 180,
+  minSilenceDuration: 420,
+  prefixPaddingDuration: 300,
+} as const;
+
 export default defineAgent({
   prewarm: async (proc: JobProcess) => {
-    proc.userData.vad = await silero.VAD.load();
+    proc.userData.vad = await silero.VAD.load(NOISE_RESISTANT_VAD_OPTIONS);
   },
   entry: async (ctx: JobContext) => {
     const env = voiceWorkerEnvSchema.parse(process.env);
@@ -62,7 +71,11 @@ export default defineAgent({
       new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1_500)),
     ]);
     const sipAttrs = callerParticipant?.attributes ?? {};
-    const toNumber = meta.toNumber ?? sipAttrs['sip.trunkPhoneNumber'];
+    const rawToNumber = meta.toNumber ?? sipAttrs['sip.trunkPhoneNumber'];
+    const toNumber =
+      rawToNumber && /^\d{7,15}$/.test(rawToNumber.trim())
+        ? `+${rawToNumber.trim()}`
+        : rawToNumber?.trim();
     const fromNumber = meta.fromNumber ?? sipAttrs['sip.phoneNumber'];
     const sipCallId = meta.sipCallId ?? sipAttrs['sip.callID'];
     const sipParticipantIdentity =
@@ -72,6 +85,7 @@ export default defineAgent({
     const coreApi = new CoreApiClient({
       baseUrl: env.CORE_API_URL,
       bearerToken: env.CORE_API_TOKEN,
+      adminApiKey: env.CORE_API_KEY,
     });
 
     // Resolve tenant + agent from dialed DID on inbound SIP calls, or fall back to room metadata / DEFAULT_TENANT_ID
@@ -86,12 +100,25 @@ export default defineAgent({
           toNumber,
           fromNumber,
         })
-        .catch(() => null);
+        .catch((err) => {
+          console.warn(
+            `[VOICE-WORKER] resolveSipDid failed for ${toNumber}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+          return null;
+        });
       if (resolved) {
-        tenantId = resolved.tenantId;
-        agentConfigId = resolved.agentConfigId;
-        integrationId = resolved.integrationId ?? undefined;
-        channel = 'SIP_PHONE';
+        if (!env.CORE_API_KEY && env.DEFAULT_TENANT_ID && resolved.tenantId !== env.DEFAULT_TENANT_ID) {
+          console.warn(
+            `[VOICE-WORKER] SIP route ${toNumber} belongs to tenant ${resolved.tenantId} (${resolved.tenantName}), but CORE_API_TOKEN is scoped to ${env.DEFAULT_TENANT_ID}. Falling back to DEFAULT_TENANT_ID — reassign the SIP route (PUT /v1/tenants/${env.DEFAULT_TENANT_ID}/sip-routes) or set CORE_API_KEY for multi-tenant SIP.`,
+          );
+          channel = 'SIP_PHONE';
+        } else {
+          tenantId = resolved.tenantId;
+          agentConfigId = resolved.agentConfigId;
+          integrationId = resolved.integrationId ?? undefined;
+          channel = 'SIP_PHONE';
+        }
       }
     }
 
@@ -101,12 +128,21 @@ export default defineAgent({
       );
     }
 
-    const bootstrapped = await coreApi.bootstrapSession({
-      tenantId,
-      channel,
-      agentConfigId,
-      integrationId,
-    });
+    let bootstrapped;
+    try {
+      bootstrapped = await coreApi.bootstrapSession({
+        tenantId,
+        channel,
+        agentConfigId,
+        integrationId,
+      });
+    } catch (err) {
+      console.error(
+        `[VOICE-WORKER] Failed to bootstrap session for tenant ${tenantId} at ${env.CORE_API_URL}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+      throw err;
+    }
 
     // Register CallSession in Core API (RINGING -> ACTIVE -> COMPLETED/ABANDONED)
     const callRecord = await coreApi
@@ -195,15 +231,35 @@ export default defineAgent({
       },
     });
 
-    const vad = (ctx.proc.userData.vad as silero.VAD | undefined) ?? (await silero.VAD.load());
+    const vad =
+      (ctx.proc.userData.vad as silero.VAD | undefined) ??
+      (await silero.VAD.load(NOISE_RESISTANT_VAD_OPTIONS));
     const session = new voice.AgentSession({
       vad,
       stt: sttPlugin,
       llm: coreLlm,
       tts: ttsPlugin,
-      voiceOptions: {
-        allowInterruptions: true,
-        minInterruptionDuration: 300,
+      turnHandling: {
+        // Disable speculative multi-call preemptive generation so every finalized utterance
+        // executes exactly ONE clean orchestrated turn (zero duplicate turns / zero filler spam).
+        preemptiveGeneration: { enabled: false },
+        // Snappy endpointing once the caller actually finishes speaking
+        endpointing: {
+          mode: 'fixed',
+          minDelay: 350,
+          maxDelay: 2_200,
+        },
+        // Require sustained intentional speech (>=650ms AND >=2 words) to interrupt Judith,
+        // and automatically resume if background noise caused a false pause.
+        interruption: {
+          enabled: true,
+          discardAudioIfUninterruptible: true,
+          minDuration: 650,
+          minWords: 2,
+          falseInterruptionTimeout: 1_500,
+          resumeFalseInterruption: true,
+          backchannelBoundary: [1_000, 1_000],
+        },
       },
     });
 
@@ -217,7 +273,7 @@ export default defineAgent({
     const openingLine = `${bootstrapped.consentDisclosure} ${bootstrapped.greetingText}`.trim();
     tracker.recordTtsChars(openingLine);
     tracker.recordTranscript('assistant', openingLine);
-    await session.say(openingLine);
+    await session.say(openingLine, { allowInterruptions: false });
 
     if (callRecord) {
       await coreApi

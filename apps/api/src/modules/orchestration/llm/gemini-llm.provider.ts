@@ -12,6 +12,7 @@ import type {
   LlmGenerateRequest,
   LlmGenerateResult,
   LlmProvider,
+  LlmStreamChunk,
   LlmToolCall,
 } from './llm-provider.interface.js';
 
@@ -182,9 +183,10 @@ export class GeminiLlmProvider implements LlmProvider {
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly fallbackModels = [
+    'gemini-3.5-flash',
     'gemini-3-flash-preview',
+    'gemini-flash-lite-latest',
     'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
   ];
 
   constructor(config: ConfigService) {
@@ -225,11 +227,11 @@ export class GeminiLlmProvider implements LlmProvider {
         : {}),
       generationConfig: {
         temperature: Math.min(Math.max(0, request.temperature), 0.5),
-        maxOutputTokens: 512,
+        maxOutputTokens: 384,
       },
     };
 
-    const perAttemptTimeoutMs = Math.min(request.timeoutMs ?? 15_000, 15_000);
+    const perAttemptTimeoutMs = Math.min(request.timeoutMs ?? 8_000, 12_000);
     let res: Response | null = null;
     let lastNetworkError: unknown = null;
 
@@ -382,6 +384,225 @@ export class GeminiLlmProvider implements LlmProvider {
       inputTokens: parsed.data.usageMetadata?.promptTokenCount ?? 0,
       outputTokens: parsed.data.usageMetadata?.candidatesTokenCount ?? 0,
       finishReason: candidate?.finishReason ?? 'STOP',
+    };
+  }
+
+  /**
+   * Low-latency SSE token streaming via Gemini `:streamGenerateContent?alt=sse`.
+   * Yields text deltas the instant Google sends them so Murf TTS can start speaking
+   * the first clause in <1s while the rest of the reply is still generating.
+   */
+  public async *generateStream(
+    request: LlmGenerateRequest,
+  ): AsyncGenerator<LlmStreamChunk, LlmGenerateResult, void> {
+    if (!this.apiKey) {
+      throw new IntegrationError({
+        code: 'AUTH_INVALID_CREDENTIALS',
+        message: 'GEMINI_API_KEY is not configured for the Google Gemini LLM provider',
+        retryable: false,
+      });
+    }
+
+    const primaryModel = request.model.replace(/^models\//, '');
+    const candidateModels = [
+      primaryModel,
+      ...this.fallbackModels.filter((m) => m !== primaryModel),
+    ];
+    const geminiTools = buildGeminiTools(request.tools);
+
+    const baseBody = {
+      systemInstruction: {
+        parts: [{ text: request.systemPrompt }],
+      },
+      contents: buildGeminiContents(request.messages),
+      ...(geminiTools.length > 0
+        ? {
+            tools: geminiTools,
+            toolConfig: {
+              functionCallingConfig: { mode: 'AUTO' },
+            },
+          }
+        : {}),
+      generationConfig: {
+        temperature: Math.min(Math.max(0, request.temperature), 0.5),
+        maxOutputTokens: 384,
+      },
+    };
+
+    const perAttemptTimeoutMs = Math.min(request.timeoutMs ?? 10_000, 15_000);
+    let res: Response | null = null;
+    let lastNetworkError: unknown = null;
+
+    for (let idx = 0; idx < candidateModels.length; idx += 1) {
+      const model = candidateModels[idx]!;
+      const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+      const isLastCandidate = idx === candidateModels.length - 1;
+      const modelBody = model.startsWith('gemini-3')
+        ? {
+            ...baseBody,
+            generationConfig: {
+              ...baseBody.generationConfig,
+              thinkingConfig: { thinkingLevel: 'minimal' },
+            },
+          }
+        : baseBody;
+
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': this.apiKey,
+            'X-Correlation-Id': request.correlationId,
+          },
+          body: JSON.stringify(modelBody),
+          signal: AbortSignal.timeout(perAttemptTimeoutMs),
+        });
+      } catch (err) {
+        lastNetworkError = err;
+        if (!isLastCandidate) {
+          this.logger.warn(
+            `Gemini stream "${model}" failed/timed out — failing over to "${candidateModels[idx + 1]}"`,
+          );
+          continue;
+        }
+        const isTimeout =
+          err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        throw new IntegrationError({
+          code: isTimeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_UNAVAILABLE',
+          message: isTimeout
+            ? `Google Gemini stream timed out after ${perAttemptTimeoutMs}ms`
+            : 'Unable to reach Google Gemini API',
+          retryable: true,
+          cause: err,
+        });
+      }
+
+      if ((res.status === 503 || res.status === 429 || res.status === 404) && !isLastCandidate) {
+        this.logger.warn(
+          `Gemini stream "${model}" returned HTTP ${res.status} — failing over to "${candidateModels[idx + 1]}"`,
+        );
+        continue;
+      }
+      break;
+    }
+
+    if (!res || !res.ok || !res.body) {
+      if (res && !res.ok) {
+        const status = res.status;
+        if (status === 401 || status === 403) {
+          throw new IntegrationError({
+            code: 'AUTH_INVALID_CREDENTIALS',
+            message: 'Google Gemini rejected API key or model access',
+            retryable: false,
+            upstreamStatus: status,
+          });
+        }
+        if (status === 429) {
+          throw new IntegrationError({
+            code: 'RATE_LIMITED',
+            message: 'Google Gemini rate limit exceeded',
+            retryable: true,
+            upstreamStatus: status,
+            retryAfterSeconds: 2,
+          });
+        }
+        throw new IntegrationError({
+          code: 'UPSTREAM_UNAVAILABLE',
+          message: `Google Gemini stream returned HTTP ${status}`,
+          retryable: status >= 500,
+          upstreamStatus: status,
+        });
+      }
+      throw new IntegrationError({
+        code: 'UPSTREAM_UNAVAILABLE',
+        message: 'Unable to reach Google Gemini API stream',
+        retryable: true,
+        cause: lastNetworkError,
+      });
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+    const textChunks: string[] = [];
+    const toolCalls: LlmToolCall[] = [];
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let finishReason = 'STOP';
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        sseBuffer += decoder.decode(value, { stream: true });
+
+        let newlineIdx = sseBuffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const rawLine = sseBuffer.slice(0, newlineIdx).trim();
+          sseBuffer = sseBuffer.slice(newlineIdx + 1);
+          newlineIdx = sseBuffer.indexOf('\n');
+
+          if (!rawLine.startsWith('data:')) {
+            continue;
+          }
+          const payloadStr = rawLine.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') {
+            continue;
+          }
+
+          let rawJson: unknown;
+          try {
+            rawJson = JSON.parse(payloadStr);
+          } catch {
+            continue;
+          }
+
+          const parsed = geminiResponseSchema.safeParse(rawJson);
+          if (!parsed.success) {
+            continue;
+          }
+
+          if (parsed.data.usageMetadata?.promptTokenCount) {
+            inputTokens = parsed.data.usageMetadata.promptTokenCount;
+          }
+          if (parsed.data.usageMetadata?.candidatesTokenCount) {
+            outputTokens = parsed.data.usageMetadata.candidatesTokenCount;
+          }
+
+          const candidate = parsed.data.candidates[0];
+          if (candidate?.finishReason) {
+            finishReason = candidate.finishReason;
+          }
+
+          for (const part of candidate?.content?.parts ?? []) {
+            if (part.text) {
+              textChunks.push(part.text);
+              yield { type: 'text', text: part.text };
+            }
+            if (part.functionCall) {
+              toolCalls.push({
+                id: `gemini-call-${randomUUID().slice(0, 8)}`,
+                name: part.functionCall.name,
+                args: part.functionCall.args ?? {},
+                ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
+              });
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return {
+      text: textChunks.join('').trim(),
+      toolCalls,
+      inputTokens,
+      outputTokens,
+      finishReason,
     };
   }
 }

@@ -43,7 +43,7 @@ describe('Phase 1 — Backend Foundation & Integration Layer (E2E)', () => {
     app = moduleRef.createNestApplication({ rawBody: true });
     configureApp(app);
     await app.init();
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await app?.close();

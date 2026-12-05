@@ -80,7 +80,7 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
     super(parentTts, connOptions);
     this.opts = {
       apiKey: options.apiKey,
-      wsUrl: options.wsUrl ?? 'wss://global.api.murf.ai/v1/speech/stream-input',
+      wsUrl: options.wsUrl ?? 'wss://us-east.api.murf.ai/v1/speech/stream-input',
       model: options.model ?? 'falcon-2.1',
       voiceId: options.voiceId ?? 'Judith',
       locale: options.locale,
@@ -98,7 +98,7 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
     }
 
     const wsUrl = buildFalconWsUrl(this.opts.wsUrl, this.opts.model, this.opts.sampleRate);
-    const ws = await this.openSocket(wsUrl);
+    let ws = await this.openSocket(wsUrl);
     const requestId = `murf-${randomUUID().slice(0, 12)}`;
     const framer = new PcmFrameBuffer(this.opts.sampleRate, 1, 20);
 
@@ -140,87 +140,113 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
 
     this.abortSignal.addEventListener('abort', onAbort, { once: true });
 
-    ws.on('message', (raw: WebSocket.RawData, isBinary: boolean) => {
-      if (cleared || this.abortSignal.aborted) {
-        droppedChunksAfterClear += 1;
-        return;
-      }
-
-      let pcmBytes: Buffer | null = null;
-      let isFinalChunk = false;
-
-      if (isBinary) {
-        pcmBytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
-      } else {
-        const text = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf8');
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(text);
-        } catch {
-          return;
-        }
-        const parsed = falconAudioJsonSchema.safeParse(parsedJson);
-        if (!parsed.success) {
-          return;
-        }
-        if (parsed.data.error) {
-          providerError = new Error(`Murf Falcon error: ${parsed.data.error}`);
-          finalResolver?.();
-          return;
-        }
-        // Strict context_id epoch filtering: drop stale frames from interrupted turns
-        if (parsed.data.context_id && parsed.data.context_id !== activeContextId) {
+    const attachSocketHandlers = (socket: WebSocket) => {
+      socket.on('message', (raw: WebSocket.RawData, isBinary: boolean) => {
+        if (cleared || this.abortSignal.aborted) {
           droppedChunksAfterClear += 1;
           return;
         }
-        if (parsed.data.audio) {
-          pcmBytes = Buffer.from(parsed.data.audio, 'base64');
-        }
-        isFinalChunk = parsed.data.final === true || parsed.data.is_final === true;
-      }
 
-      if (pcmBytes && pcmBytes.length > 0) {
-        if (!firstByteRecorded && firstTextSentAt > 0) {
-          firstByteRecorded = true;
-          this.opts.telemetry?.onTtsFirstByte?.({
-            ttfbMs: Date.now() - firstTextSentAt,
-            contextId: activeContextId,
-            provider: 'murf-falcon',
-          });
+        let pcmBytes: Buffer | null = null;
+        let isFinalChunk = false;
+
+        if (isBinary) {
+          pcmBytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        } else {
+          const text = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf8');
+          let parsedJson: unknown;
+          try {
+            parsedJson = JSON.parse(text);
+          } catch {
+            return;
+          }
+          const parsed = falconAudioJsonSchema.safeParse(parsedJson);
+          if (!parsed.success) {
+            return;
+          }
+          if (parsed.data.error) {
+            providerError = new Error(`Murf Falcon error: ${parsed.data.error}`);
+            finalResolver?.();
+            return;
+          }
+          // Strict context_id epoch filtering: drop stale frames from interrupted turns
+          if (parsed.data.context_id && parsed.data.context_id !== activeContextId) {
+            droppedChunksAfterClear += 1;
+            return;
+          }
+          if (parsed.data.audio) {
+            pcmBytes = Buffer.from(parsed.data.audio, 'base64');
+          }
+          isFinalChunk = parsed.data.final === true || parsed.data.is_final === true;
         }
 
-        const frames = framer.push(pcmBytes);
-        for (const frame of frames) {
-          this.queue.put({
-            requestId,
-            segmentId: activeContextId,
-            frame,
-            final: false,
-          });
-        }
-      }
+        if (pcmBytes && pcmBytes.length > 0) {
+          if (!firstByteRecorded && firstTextSentAt > 0) {
+            firstByteRecorded = true;
+            this.opts.telemetry?.onTtsFirstByte?.({
+              ttfbMs: Date.now() - firstTextSentAt,
+              contextId: activeContextId,
+              provider: 'murf-falcon',
+            });
+          }
 
-      if (isFinalChunk) {
-        const tail = framer.flush();
-        if (tail) {
-          this.queue.put({
-            requestId,
-            segmentId: activeContextId,
-            frame: tail,
-            final: true,
-          });
+          const frames = framer.push(pcmBytes);
+          for (const frame of frames) {
+            this.queue.put({
+              requestId,
+              segmentId: activeContextId,
+              frame,
+              final: false,
+            });
+          }
         }
-        this.queue.put(tts.SynthesizeStream.END_OF_STREAM);
+
+        if (isFinalChunk) {
+          const tail = framer.flush();
+          if (tail) {
+            this.queue.put({
+              requestId,
+              segmentId: activeContextId,
+              frame: tail,
+              final: true,
+            });
+          }
+          // Do NOT emit END_OF_STREAM here — intermediate FLUSH_SENTINEL segments (e.g. spoken filler
+          // followed by the real PMS answer) share this stream. END_OF_STREAM is emitted once after
+          // the entire input stream completes.
+          finalResolver?.();
+        }
+      });
+
+      socket.on('close', (code: number, reasonBuf: Buffer) => {
+        const reason = reasonBuf?.toString('utf8') ?? '';
+        if (code !== 1000 && code !== 1005 && !cleared && !this.abortSignal.aborted) {
+          console.warn(
+            `[MurfFalconTTS] WebSocket closed unexpectedly (code=${code}${reason ? `, reason=${reason}` : ''})`,
+          );
+          if (code === 1008 && !providerError) {
+            providerError = new Error(
+              `Murf Falcon rejected connection (1008): ${reason || 'policy/concurrency limit'}`,
+            );
+          }
+        }
         finalResolver?.();
-      }
-    });
+      });
+    };
 
-    ws.on('close', () => {
-      finalResolver?.();
-    });
+    attachSocketHandlers(ws);
 
     try {
-      const ensureConfigured = () => {
+      const ensureSocketOpen = async () => {
+        if (ws.readyState !== WebSocket.OPEN) {
+          ws = await this.openSocket(wsUrl);
+          attachSocketHandlers(ws);
+          contextConfigured = false;
+        }
+      };
+
+      const ensureConfigured = async () => {
+        await ensureSocketOpen();
         if (!contextConfigured && ws.readyState === WebSocket.OPEN) {
           this.noteProviderRequestId(activeContextId);
           ws.send(JSON.stringify(buildFalconVoiceConfigFrame(this.opts, activeContextId)));
@@ -239,7 +265,7 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
             ws.send(JSON.stringify({ text: '', end: true, context_id: activeContextId }));
             await Promise.race([
               donePromise,
-              new Promise<void>((resolve) => setTimeout(resolve, 4_000)),
+              new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
             ]);
             if (providerError) {
               throw providerError;
@@ -255,7 +281,7 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
         }
 
         if (typeof token === 'string' && token.length > 0) {
-          ensureConfigured();
+          await ensureConfigured();
           if (firstTextSentAt === 0) {
             firstTextSentAt = Date.now();
             this.markStarted();
@@ -271,11 +297,15 @@ export class MurfFalconSynthesizeStream extends tts.SynthesizeStream {
         ws.send(JSON.stringify({ text: '', end: true, context_id: activeContextId }));
         await Promise.race([
           donePromise,
-          new Promise<void>((resolve) => setTimeout(resolve, 4_000)),
+          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
         ]);
         if (providerError) {
           throw providerError;
         }
+      }
+
+      if (!cleared && !this.abortSignal.aborted) {
+        this.queue.put(tts.SynthesizeStream.END_OF_STREAM);
       }
     } finally {
       this.abortSignal.removeEventListener('abort', onAbort);

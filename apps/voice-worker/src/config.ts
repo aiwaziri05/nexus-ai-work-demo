@@ -11,6 +11,7 @@ export const voiceWorkerEnvSchema = z.object({
   NODE_ENV: z.preprocess(emptyToUndefined, z.enum(['development', 'test', 'production']).default('development')),
   CORE_API_URL: z.preprocess(emptyToUndefined, z.string().url().default('http://127.0.0.1:3000')),
   CORE_API_TOKEN: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+  CORE_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
   DEFAULT_TENANT_ID: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
   MURF_API_KEY: z.preprocess(emptyToUndefined, z.string().min(8).default('dev-murf-key-placeholder')),
   MURF_FINCH_WS_URL: z.preprocess(
@@ -19,12 +20,12 @@ export const voiceWorkerEnvSchema = z.object({
   ),
   MURF_FALCON_WS_URL: z.preprocess(
     emptyToUndefined,
-    z.string().url().default('wss://global.api.murf.ai/v1/speech/stream-input'),
+    z.string().url().default('wss://us-east.api.murf.ai/v1/speech/stream-input'),
   ),
   LIVEKIT_URL: z.preprocess(emptyToUndefined, z.string().optional()),
   LIVEKIT_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   LIVEKIT_API_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
-  FILLER_DELAY_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(100).max(3000).default(450)),
+  FILLER_DELAY_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(100).max(5000).default(1800)),
 });
 
 export type VoiceWorkerEnv = z.infer<typeof voiceWorkerEnvSchema>;

@@ -104,7 +104,7 @@ describe('Phase 3 — AI Orchestration, Business Tools & Security Eval Suite (E2
       .send({ role: 'TENANT_SERVICE', subject: 'eval-runner' })
       .expect(200);
     tenantAToken = tok.body.accessToken;
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await app?.close();

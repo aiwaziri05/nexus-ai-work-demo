@@ -41,6 +41,7 @@ export interface MockPmsOptions {
   port?: number;
   validApiKeys?: string[];
   propertyName?: string;
+  seedDemoBookings?: boolean;
 }
 
 export interface MockPmsHandle {
@@ -91,8 +92,9 @@ const DEFAULT_ROOMS: MockPmsRoomInventory[] = [
   {
     roomTypeId: 'standard-queen',
     name: 'Standard Queen Room',
-    description: 'Comfortable queen room with workspace and Wi-Fi',
-    totalRooms: 5,
+    description:
+      'Comfortable queen room with high-speed Wi-Fi, work desk, smart TV, rain shower, and complimentary gym & pool access',
+    totalRooms: 8,
     maxOccupancy: 2,
     nightlyRateMinorUnits: 8_500_000, // NGN 85,000.00 in kobo
     currency: 'NGN',
@@ -101,20 +103,55 @@ const DEFAULT_ROOMS: MockPmsRoomInventory[] = [
   {
     roomTypeId: 'deluxe-king',
     name: 'Deluxe King Room',
-    description: 'Spacious king room with city view',
-    totalRooms: 3,
+    description:
+      'Spacious king room with Victoria Island skyline view, Nespresso machine, complimentary buffet breakfast for 2, gym & infinity pool access',
+    totalRooms: 6,
     maxOccupancy: 3,
     nightlyRateMinorUnits: 12_500_000, // NGN 125,000.00 in kobo
     currency: 'NGN',
     taxInclusive: true,
   },
   {
+    roomTypeId: 'ocean-view-junior-suite',
+    name: 'Ocean View Junior Suite',
+    description:
+      'Balcony overlooking the Atlantic lagoon, king bed, sitting area, complimentary buffet breakfast, 20% spa discount, and late 2 PM checkout',
+    totalRooms: 4,
+    maxOccupancy: 3,
+    nightlyRateMinorUnits: 18_000_000, // NGN 180,000.00 in kobo
+    currency: 'NGN',
+    taxInclusive: true,
+  },
+  {
     roomTypeId: 'executive-suite',
     name: 'Executive Suite',
-    description: 'Separate lounge, king bedroom, and complimentary breakfast',
-    totalRooms: 1,
+    description:
+      'Separate lounge, king bedroom, executive lounge access, complimentary breakfast, and complimentary airport shuttle pickup',
+    totalRooms: 3,
     maxOccupancy: 4,
     nightlyRateMinorUnits: 24_000_000, // NGN 240,000.00 in kobo
+    currency: 'NGN',
+    taxInclusive: true,
+  },
+  {
+    roomTypeId: 'family-connecting',
+    name: 'Family Connecting Suite',
+    description:
+      'Two adjoining rooms (1 king + 2 twin beds), kids welcome kit, complimentary breakfast for up to 4 guests, and pool cabana priority',
+    totalRooms: 3,
+    maxOccupancy: 5,
+    nightlyRateMinorUnits: 29_500_000, // NGN 295,000.00 in kobo
+    currency: 'NGN',
+    taxInclusive: true,
+  },
+  {
+    roomTypeId: 'presidential-penthouse',
+    name: 'Presidential Lagoon Penthouse',
+    description:
+      'Top-floor 2-bedroom penthouse with private terrace, personal butler, private airport SUV transfer, daily breakfast, and full spa access',
+    totalRooms: 1,
+    maxOccupancy: 6,
+    nightlyRateMinorUnits: 65_000_000, // NGN 650,000.00 in kobo
     currency: 'NGN',
     taxInclusive: true,
   },
@@ -161,6 +198,64 @@ export async function startMockPmsServer(options: MockPmsOptions = {}): Promise<
   const propertyName = options.propertyName ?? 'Simulated Lagoon Grand Hotel';
   const reservations = new Map<string, MockPmsReservation>();
   let sequence = 1000;
+
+  if (options.seedDemoBookings) {
+    const in5Days = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+    const in8Days = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+    const in10Days = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+    const in12Days = new Date(Date.now() + 12 * 86_400_000).toISOString().slice(0, 10);
+
+    const demoBookings: MockPmsReservation[] = [
+      {
+        reservationId: randomUUID(),
+        confirmationNumber: 'LAG-2026-1001',
+        status: 'CONFIRMED',
+        roomTypeId: 'deluxe-king',
+        roomTypeName: 'Deluxe King Room',
+        checkInDate: in5Days,
+        checkOutDate: in8Days,
+        adults: 2,
+        children: 0,
+        totalMinorUnits: 37_500_000,
+        currency: 'NGN',
+        taxInclusive: true,
+        guest: {
+          firstName: 'Amina',
+          lastName: 'Bello',
+          email: 'amina.bello@example.com',
+          phone: '+2348031112222',
+        },
+        specialRequests: 'High floor, airport pickup at 6 PM',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        reservationId: randomUUID(),
+        confirmationNumber: 'LAG-2026-1002',
+        status: 'CONFIRMED',
+        roomTypeId: 'ocean-view-junior-suite',
+        roomTypeName: 'Ocean View Junior Suite',
+        checkInDate: in10Days,
+        checkOutDate: in12Days,
+        adults: 2,
+        children: 1,
+        totalMinorUnits: 36_000_000,
+        currency: 'NGN',
+        taxInclusive: true,
+        guest: {
+          firstName: 'Chukwudi',
+          lastName: 'Okafor',
+          email: 'chukwudi.okafor@example.com',
+          phone: '+2348094445555',
+        },
+        specialRequests: 'Extra baby crib and vegetarian breakfast',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    for (const b of demoBookings) {
+      reservations.set(b.confirmationNumber, b);
+    }
+    sequence = 1002;
+  }
 
   const stats = {
     totalRequests: 0,

@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MewsHotelAdapter } from '@nexus/adapter-mews';
+import { MockClinicAdapter } from '@nexus/adapter-mock-clinic';
 import { MockHotelAdapter } from '@nexus/adapter-mock-hotel';
 import {
   IntegrationError,
+  type ClinicOperations,
   type DomainCategory,
   type HotelOperations,
   type IntegrationAdapter,
@@ -23,6 +25,8 @@ export class AdapterRegistryService {
     this.register(new MockHotelAdapter());
     // Phase 2 first real production-track vendor adapter (`isSimulated: false`)
     this.register(new MewsHotelAdapter());
+    // Multi-industry Dental Clinic simulated EMR adapter (`isSimulated: true`)
+    this.register(new MockClinicAdapter());
   }
 
   public register(adapter: IntegrationAdapter): void {
@@ -62,6 +66,18 @@ export class AdapterRegistryService {
       });
     }
     return adapter as HotelOperations;
+  }
+
+  public resolveClinic(vendorKey: string): ClinicOperations {
+    const adapter = this.resolve('clinic', vendorKey);
+    if (adapter.domain !== 'clinic') {
+      throw new IntegrationError({
+        code: 'CAPABILITY_NOT_SUPPORTED',
+        message: `Adapter ${vendorKey} does not implement clinic domain operations`,
+        retryable: false,
+      });
+    }
+    return adapter as ClinicOperations;
   }
 
   public listRegistered(): Array<{

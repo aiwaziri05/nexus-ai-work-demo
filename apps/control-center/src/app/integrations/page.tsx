@@ -81,7 +81,7 @@ export default function IntegrationsPage() {
       adminFetch(`/admin/v1/tenants/${selectedTenantId}/integrations`, {
         method: 'POST',
         body: {
-          domain: 'hotel',
+          domain: vendorKey === 'mock-clinic' ? 'clinic' : 'hotel',
           vendorKey,
           readOnlyMode: true,
           vendorConfig: { baseUrl },
@@ -210,17 +210,21 @@ export default function IntegrationsPage() {
               <select
                 value={vendorKey}
                 onChange={(e) => {
-                  setVendorKey(e.target.value);
+                  const val = e.target.value;
+                  setVendorKey(val);
                   setBaseUrl(
-                    e.target.value === 'mews'
+                    val === 'mews'
                       ? 'https://api.mews-demo.com'
-                      : 'http://127.0.0.1:4010',
+                      : val === 'mock-clinic'
+                        ? 'http://127.0.0.1:4020'
+                        : 'http://127.0.0.1:4010',
                   );
                 }}
                 className="w-full rounded-md border border-[var(--border-strong)] bg-white px-3 py-2 text-sm"
               >
-                <option value="mews">Mews Connector API (Real Vendor)</option>
-                <option value="mock-hotel">Simulated Hotel Harness (Dev/CI Only)</option>
+                <option value="mews">Mews Connector API (Real Hotel PMS)</option>
+                <option value="mock-hotel">Simulated Hotel PMS (Demo / Dev)</option>
+                <option value="mock-clinic">Simulated Dental Clinic EMR (Demo / Dev)</option>
               </select>
             </div>
             <div>
